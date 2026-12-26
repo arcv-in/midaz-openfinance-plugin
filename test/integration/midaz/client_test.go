@@ -13,19 +13,18 @@ import (
 	"time"
 
 	midazout "github.com/LerianStudio/midaz-plugin-openfinance/internal/adapters/http/out/midaz"
-	"github.com/LerianStudio/midaz-plugin-openfinance/internal/bootstrap"
 	"github.com/LerianStudio/midaz-plugin-openfinance/internal/domain"
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
 )
 
 func newClient(l Ledger) *midazout.Client {
-	return midazout.NewMidazClient(&bootstrap.Config{
-		Provider:            "openfinance",
-		MidazOnboardingURL:  onboardingURL(),
-		MidazTransactionURL: transactionURL(),
-		MidazOrganizationID: l.OrgID,
-		MidazLedgerID:       l.LedgerID,
+	return midazout.NewClient(midazout.Options{
+		Provider:       "openfinance",
+		OnboardingURL:  onboardingURL(),
+		TransactionURL: transactionURL(),
+		OrganizationID: l.OrgID,
+		LedgerID:       l.LedgerID,
 	})
 }
 

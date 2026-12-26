@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/LerianStudio/midaz-plugin-openfinance/internal/bootstrap"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -38,8 +37,7 @@ func TestFetchTransactionsFollowsTheCursor(t *testing.T) {
 	}))
 	defer server.Close()
 
-	client, err := NewPluggyClient(&bootstrap.Config{PluggyBaseURL: server.URL})
-	require.NoError(t, err)
+	client := NewPluggyClient(Options{BaseURL: server.URL})
 	from := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 	fetch := func() (int, error) {
 		page, err := client.FetchTransactions(context.Background(), "acc", from, time.Time{}, 1, 100)

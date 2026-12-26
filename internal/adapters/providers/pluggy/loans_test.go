@@ -6,7 +6,6 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/LerianStudio/midaz-plugin-openfinance/internal/bootstrap"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -39,8 +38,7 @@ func TestListLoans(t *testing.T) {
 		_, _ = w.Write([]byte(pages[r.URL.Query().Get("page")]))
 	}))
 	defer server.Close()
-	client, err := NewPluggyClient(&bootstrap.Config{PluggyBaseURL: server.URL})
-	require.NoError(t, err)
+	client := NewPluggyClient(Options{BaseURL: server.URL})
 
 	loans, err := client.ListLoans(context.Background(), "item-1")
 	require.NoError(t, err)

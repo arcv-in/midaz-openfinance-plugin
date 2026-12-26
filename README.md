@@ -401,6 +401,8 @@ curl http://localhost:8085/health
    go run cmd/app/main.go
    ```
 
+The service stops when it cannot reach the database at startup or cannot listen on its address, so the orchestrator restarts it.
+
 ---
 
 ## API Reference
@@ -559,6 +561,10 @@ Build the production multi-stage Docker container:
 docker build -t midaz-plugin-openfinance:latest .
 ```
 
+### Unit tests
+
+`go test ./...` needs no database and no network. The use cases run on generated mocks and the repositories on `sqlmock`. After changing an interface, rebuild the mocks with `go generate ./...`. The code layout is described in [docs/02](docs/02-TECHNICAL-ARCHITECTURE.md#21-directory-structure).
+
 ### Endpoint tests
 
 `test/endpoints` calls every route through the real handlers and a real PostgreSQL. Only Midaz and Pluggy are faked, over HTTP. A new route without a successful call makes it fail, and so does any 5xx caused by bad input. Each test creates and drops its own database, so the user needs `CREATEDB`. Without the variable the tests are skipped.
@@ -572,32 +578,36 @@ TEST_DATABASE_URL='postgres://user:password@localhost:5432/postgres?sslmode=disa
 ## Project Structure
 
 ```
-plugin-openfinance/
-├── cmd/
-│   └── app/
-│       └── main.go                 # Application bootstrap & dependency injection
+midaz-openfinance-plugin/
+├── cmd/app/main.go                 # bootstrap.InitServers and Run
 ├── internal/
-│   ├── adapters/
-│   │   ├── http/
-│   │   │   ├── in/                 # Fiber HTTP handlers, router & manifest
-│   │   │   └── out/
-│   │   │       └── midaz/          # Midaz double-entry posting & clearing account client
-│   │   ├── postgres/               # PostgreSQL repository & embedded golang-migrate runner
-│   │   └── providers/
-│   │       ├── openfinance/        # Direct BACEN FAPI 1.0 mTLS & JWS engine
-│   │       └── pluggy/             # Pluggy v2 client, cursor pagination & webhooks
-│   ├── bootstrap/                  # Config loader, PostgreSQL DSN builder & server lifecycle
-│   ├── domain/                     # Core domain entities (BankTransaction, BankConnection)
+│   ├── bootstrap/
+│   │   ├── config.go               # Environment variables and their validation
+│   │   ├── service.go              # InitServers (opens everything) and Run (serves until it is told to stop)
+│   │   ├── app.go                  # Connects repositories and clients to the use cases, and these to the routes
+│   │   ├── banks.go                # Chooses the provider by PROVIDER
+│   │   └── sync-worker.go          # Syncs every active connection on an interval, or as soon as a bank is connected
+│   ├── domain/                     # Entities, rules and typed errors. No database, no HTTP
 │   ├── services/
-│   │   ├── command/                # CQRS Commands (Sync, Webhooks, Onboarding)
-│   │   └── query/                  # CQRS Queries (Sync status, metrics)
-│   └── workers/                    # Autonomous background sync worker
-├── migrations/                     # Embedded SQL schema migrations (000001_init_schema)
-├── examples/                       # Pre-configured environment profiles
-│   ├── .env.pluggy.example         # Pluggy Aggregator profile
-│   └── .env.openfinance.example    # Direct Open Finance Brasil profile
-├── docs/                           # Deep-dive architecture and design specifications
-├── Dockerfile                      # Multi-stage production container
+│   │   ├── command/                # One file per operation that changes something (create-connection.go, sync-connection.go...)
+│   │   └── query/                  # One file per operation that only reads (get-statement.go, get-loans.go...)
+│   └── adapters/
+│       ├── http/in/                # Fiber routes, access rules and handlers. Errors become HTTP only in http.go
+│       ├── http/out/midaz/         # Client of Midaz: accounts, postings and statement
+│       ├── postgres/               # Connection, migrator and one package per entity
+│       │   ├── connection/         #   <entity>.postgresql.go, its generated _mock.go and its test
+│       │   ├── checkpoint/
+│       │   ├── transaction/
+│       │   └── migrations/         #   Embedded in the binary; new migrations go here
+│       └── providers/
+│           ├── openfinance/        # Direct Open Finance Brasil (mTLS, JWS, FAPI)
+│           └── pluggy/             # Pluggy client and the verification of its webhooks
+├── test/
+│   ├── endpoints/                  # Every route over HTTP on a real PostgreSQL
+│   └── integration/midaz/          # Client contract against a real Midaz
+├── examples/                       # Environment profiles for Pluggy and for direct Open Finance Brasil
+├── docs/                           # Architecture and design specifications
+├── Dockerfile
 └── docker-compose.yml              # Local orchestration with companion PostgreSQL
 ```
 

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 
+	libCommons "github.com/LerianStudio/lib-commons/v2/commons"
 	"github.com/LerianStudio/midaz-plugin-openfinance/internal/domain"
 	"github.com/shopspring/decimal"
 )
@@ -56,6 +57,11 @@ type rawLoan struct {
 
 // ListLoans retrieves the credit contracts of an item.
 func (c *PluggyClient) ListLoans(ctx context.Context, itemID string) ([]domain.BankLoan, error) {
+	_, tracer, _, _ := libCommons.NewTrackingFromContext(ctx)
+
+	ctx, span := tracer.Start(ctx, "pluggy.list_loans")
+	defer span.End()
+
 	if err := c.Authenticate(ctx); err != nil {
 		return nil, err
 	}
@@ -77,7 +83,7 @@ func (c *PluggyClient) ListLoans(ctx context.Context, itemID string) ([]domain.B
 }
 
 func (c *PluggyClient) loansPage(ctx context.Context, itemID string, page int) ([]rawLoan, int, error) {
-	reqURL := fmt.Sprintf("%s/loans?itemId=%s&page=%d", c.cfg.PluggyBaseURL, url.QueryEscape(itemID), page)
+	reqURL := fmt.Sprintf("%s/loans?itemId=%s&page=%d", c.options.BaseURL, url.QueryEscape(itemID), page)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
 	if err != nil {
 		return nil, 0, err

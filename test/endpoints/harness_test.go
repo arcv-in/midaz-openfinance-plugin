@@ -27,7 +27,6 @@ import (
 	"github.com/LerianStudio/midaz-plugin-openfinance/internal/adapters/providers/pluggy"
 	"github.com/LerianStudio/midaz-plugin-openfinance/internal/bootstrap"
 	"github.com/LerianStudio/midaz-plugin-openfinance/internal/services/command"
-	"github.com/LerianStudio/midaz-plugin-openfinance/internal/services/query"
 	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -195,27 +194,18 @@ func newEnv(t *testing.T) *env {
 	t.Cleanup(server.Close)
 
 	cfg := &bootstrap.Config{
-		MidazOnboardingURL: server.URL, MidazTransactionURL: server.URL, MidazOrganizationID: uuid.NewString(), MidazLedgerID: uuid.NewString(),
 		Provider: "pluggy", PluggyBaseURL: server.URL, PluggyClientID: "client", PluggyClientSecret: "secret", PluggyWebhookSecret: webhookSecret,
-		InternalAPIToken: internalToken, GatewayAPIToken: gatewayToken,
 	}
-	logger := &libLog.NoneLogger{}
 
-	// From here on, the same wiring as cmd/app, without the background worker.
-	repo := postgres.NewPostgresRepository(db)
-	bank, err := pluggy.NewPluggyClient(cfg)
+	// From here on, the same wiring as InitServers, without the background worker.
+	banks, err := bootstrap.NewBanks(cfg)
 	require.NoError(t, err)
-	ledger := midaz.NewMidazClient(cfg)
-	app := httpIn.NewRouter(
-		httpIn.NewManifestHandler(cfg),
-		httpIn.NewSyncHandler(command.NewSyncTransactionsUseCase(bank, ledger, repo), query.NewGetSyncStatusUseCase(bank.GetName(), repo)),
-		httpIn.NewWebhookHandler(command.NewHandlePluggyWebhookUseCase(cfg, bank, repo, ledger, logger), cfg.PluggyWebhookSecrets()),
-		httpIn.NewPluggyHandler(bank, command.NewCreatePluggyConnectionUseCase(bank, ledger, repo, cfg)),
-		httpIn.NewInternalHandler(repo, command.NewResolveHeldTransactionUseCase(repo)),
-		internalToken, gatewayToken,
-	)
-	httpIn.NewMotherAccountHandler(ledger).Register(app)
-	httpIn.NewOverviewHandler(query.NewOverviewUseCase(repo, ledger, bank, logger)).Register(app)
+	useCases := bootstrap.NewUseCases(db, midaz.NewClient(midaz.Options{
+		OnboardingURL: server.URL, TransactionURL: server.URL, OrganizationID: uuid.NewString(), LedgerID: uuid.NewString(), Provider: cfg.Provider,
+	}), banks, command.Options{PluggyClientID: cfg.PluggyClientID})
+	app := bootstrap.NewApp(useCases, bootstrap.AppOptions{
+		Tokens: httpIn.Tokens{Internal: internalToken, Gateway: gatewayToken}, WebhookSecrets: cfg.PluggyWebhookSecrets(),
+	}, &libLog.NoneLogger{}, nil)
 	return &env{outside: world, t: t, app: app, db: db, called: map[string]bool{}, cnpjs: map[string]string{}}
 }
 

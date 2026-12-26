@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"time"
 
+	libCommons "github.com/LerianStudio/lib-commons/v2/commons"
 	"github.com/LerianStudio/midaz-plugin-openfinance/internal/domain"
 	"github.com/shopspring/decimal"
 )
@@ -63,6 +64,11 @@ type operation struct {
 // ListBankLines returns everything that moved in an account between two days, both included, in no particular order.
 // An operation that did not come from a bank line has its own id.
 func (c *Client) ListBankLines(ctx context.Context, alias string, from, to time.Time) ([]domain.LedgerLine, error) {
+	_, tracer, _, _ := libCommons.NewTrackingFromContext(ctx)
+
+	ctx, span := tracer.Start(ctx, "midaz.list_bank_lines")
+	defer span.End()
+
 	account, err := c.accountID(ctx, alias)
 	if err != nil {
 		return nil, fmt.Errorf("account %s: %w", alias, err)
@@ -115,7 +121,7 @@ func (c *Client) accountID(ctx context.Context, alias string) (string, error) {
 
 func (c *Client) operations(ctx context.Context, accountID string, q url.Values) ([]operation, string, error) {
 	reqURL := fmt.Sprintf("%s/v1/organizations/%s/ledgers/%s/accounts/%s/operations?%s",
-		c.cfg.MidazTransactionURL, c.cfg.MidazOrganizationID, c.cfg.MidazLedgerID, url.PathEscape(accountID), q.Encode())
+		c.options.TransactionURL, c.options.OrganizationID, c.options.LedgerID, url.PathEscape(accountID), q.Encode())
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
 	if err != nil {
 		return nil, "", err

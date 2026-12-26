@@ -1,103 +1,126 @@
 package query
 
 import (
-	"context"
-	"errors"
 	"testing"
 	"time"
 
 	"github.com/LerianStudio/midaz-plugin-openfinance/internal/domain"
-	"github.com/LerianStudio/midaz-plugin-openfinance/internal/testutil"
-	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/mock/gomock"
 )
 
-// fakeProvider describes connections like Pluggy does. Unknown consents fail.
-type fakeProvider struct {
-	domain.OpenFinanceProvider
-	accounts map[string][]domain.BankAccount
-	consents map[string]*domain.BankConsent
-}
+// TestGetAccounts tests that the bank is asked once for each authorization, and that the accounts are still listed when it is
+// down: a balance nobody knows must not become zero.
+func TestGetAccounts(t *testing.T) {
+	first := overview("a", "one", "ACTIVE")
+	first.MotherAccountAlias, first.ReconciliationEnabled, first.LastSyncAt, first.LastSyncStatus = "@mother", true, &now, "SUCCESS"
 
-func (p *fakeProvider) GetName() string { return "pluggy" }
+	direct := overview("e", "five", "ACTIVE")
+	direct.Provider = "openfinance"
 
-func (p *fakeProvider) ListAccounts(_ context.Context, id string) ([]domain.BankAccount, error) {
-	if a, ok := p.accounts[id]; ok {
-		return a, nil
-	}
-	return nil, errors.New("bank is down")
-}
+	b := newBench(t)
+	b.connections.EXPECT().FindOverviews(whatever, companyA).Return([]domain.ConnectionOverview{
+		first, overview("b", "one", "ACTIVE"), overview("c", "down", "LOGIN_ERROR"), overview("d", "over", domain.ConnectionClosed), direct, overview("f", "", "ACTIVE"),
+	}, nil)
+	b.bank.EXPECT().ListAccounts(whatever, "one").Return([]domain.BankAccount{{ID: "acc-a", BranchCode: "0101", Number: "123-4", Type: "BANK", Balance: ptr(money("9.5"))}}, nil)
+	b.bank.EXPECT().ListAccounts(whatever, "down").Return(nil, errDown)
 
-func (p *fakeProvider) GetConsent(_ context.Context, id string) (*domain.BankConsent, error) {
-	if c, ok := p.consents[id]; ok {
-		return c, nil
-	}
-	return nil, errors.New("bank is down")
-}
-
-// directProvider cannot describe a connection from its consent ID.
-type directProvider struct{ domain.OpenFinanceProvider }
-
-func TestListAccountsKeepsAccountsWhenProviderFails(t *testing.T) {
-	balance := decimal.RequireFromString("1520.35")
-	store := testutil.NewMemStore(
-		domain.BankConnection{ID: "c1", Provider: "pluggy", BankCompe: "Itaú", BankAccountID: "a1", ConsentID: "item-1", Status: "ACTIVE"},
-		domain.BankConnection{ID: "c2", Provider: "pluggy", BankCompe: "Sicredi", BankAccountID: "a2", ConsentID: "item-down", Status: "UPDATED"},
-	)
-	provider := &fakeProvider{accounts: map[string][]domain.BankAccount{
-		"item-1": {{ID: "a1", Number: "123-4", Balance: &balance}, {ID: "other"}},
-	}}
-
-	got, err := NewOverviewUseCase(store, nil, provider, nil).ListAccounts(context.Background(), "")
+	accounts, err := b.uc.GetAccounts(ctx, companyA)
 	require.NoError(t, err)
-	require.Len(t, got, 2)
-	assert.Equal(t, "a1", got[0].ID)
-	assert.Equal(t, "123-4", got[0].Number)
-	assert.True(t, balance.Equal(*got[0].Balance))
-	assert.Equal(t, "Sicredi", got[1].InstitutionName)
-	assert.Nil(t, got[1].Balance, "an unknown balance must not become zero")
-	assert.Equal(t, "UPDATED", got[1].Status)
-}
+	require.Len(t, accounts, 6)
+	assert.Equal(t, AccountView{
+		ID: "acc-a", ConnectionID: "a", Provider: "pluggy", InstitutionName: "Sicredi", BranchCode: "0101", Number: "123-4", Type: "BANK", Balance: ptr(money("9.5")),
+		MidazAccountAlias: "@a", MotherAccountAlias: "@mother", ReconciliationEnabled: true, Status: "ACTIVE", LastSyncAt: &now, LastSyncStatus: "SUCCESS",
+	}, accounts[0])
 
-func TestListConsentsGroupsAccountsOfTheSameConsent(t *testing.T) {
-	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
-	past, future := now.AddDate(0, 0, -1), now.AddDate(1, 0, 0)
-	conn := func(id, account, consent, status string) domain.BankConnection {
-		return domain.BankConnection{ID: id, Provider: "pluggy", BankAccountID: account, ConsentID: consent, Status: status}
+	for _, a := range accounts[1:] {
+		assert.Nil(t, a.Balance, a.ID)
+		assert.Equal(t, "Sicredi", a.InstitutionName)
 	}
-	store := testutil.NewMemStore(
-		conn("c1", "a1", "valid", "UPDATED"), conn("c2", "a2", "valid", "UPDATED"),
-		conn("c3", "a3", "expired", "ACTIVE"), conn("c4", "a4", "revoked", "ACTIVE"),
-		conn("c5", "a5", "unknown", "LOGIN_ERROR"),
-	)
-	provider := &fakeProvider{consents: map[string]*domain.BankConsent{
-		"valid":   {Permissions: []string{"ACCOUNTS_ALL"}, ExpiresAt: &future},
-		"expired": {ExpiresAt: &past},
-		"revoked": {ExpiresAt: &future, RevokedAt: &past},
-	}}
-	uc := NewOverviewUseCase(store, nil, provider, nil)
-	uc.now = func() time.Time { return now }
-
-	got, err := uc.ListConsents(context.Background(), "")
-	require.NoError(t, err)
-	require.Len(t, got, 4)
-	assert.Equal(t, []string{"a1", "a2"}, got[0].AccountIDs)
-	assert.Equal(t, []string{"ACCOUNTS_ALL"}, got[0].Permissions)
-	assert.Equal(t, &future, got[0].ExpiresAt)
-	statuses := []string{got[0].Status, got[1].Status, got[2].Status, got[3].Status}
-	assert.Equal(t, []string{"ACTIVE", "EXPIRED", "REVOKED", "LOGIN_ERROR"}, statuses)
-	assert.Nil(t, got[3].ExpiresAt)
 }
 
-func TestOverviewWithProviderThatCannotDescribeConnections(t *testing.T) {
-	store := testutil.NewMemStore(domain.BankConnection{ID: "c1", Provider: "openfinance", BankAccountID: "a1", ConsentID: "urn:x"})
-	uc := NewOverviewUseCase(store, nil, directProvider{}, nil)
+// TestGetConsents tests that the accounts of one authorization are one consent, and what the bank says about it now.
+func TestGetConsents(t *testing.T) {
+	past, future := now.Add(-time.Hour), now.Add(time.Hour)
+	given := now.AddDate(0, -1, 0)
 
-	accounts, err := uc.ListAccounts(context.Background(), "")
+	b := newBench(t)
+	b.connections.EXPECT().FindOverviews(whatever, "").Return([]domain.ConnectionOverview{
+		overview("a", "live", "UPDATED"), overview("b", "live", "ACTIVE"), overview("c", "expired", "UPDATING"), overview("d", "revoked", "ACTIVE"),
+		overview("e", "down", "LOGIN_ERROR"), overview("f", "none", "ACTIVE"), overview("g", "", "CLOSED"), overview("h", "", "CLOSED"),
+	}, nil)
+	b.bank.EXPECT().GetConsent(whatever, "live").Return(&domain.BankConsent{Permissions: []string{"ACCOUNTS_ALL"}, CreatedAt: given, ExpiresAt: &future}, nil)
+	b.bank.EXPECT().GetConsent(whatever, "expired").Return(&domain.BankConsent{CreatedAt: given, ExpiresAt: &past}, nil)
+	b.bank.EXPECT().GetConsent(whatever, "revoked").Return(&domain.BankConsent{CreatedAt: given, ExpiresAt: &past, RevokedAt: &past}, nil)
+	b.bank.EXPECT().GetConsent(whatever, "down").Return(nil, errDown)
+	b.bank.EXPECT().GetConsent(whatever, "none").Return(nil, nil)
+
+	view := func(id, status string, created time.Time, expires *time.Time, accounts ...string) ConsentView {
+		return ConsentView{ID: id, Institution: "Sicredi", Provider: "pluggy", Status: status, Permissions: []string{}, CreatedAt: created, ExpiresAt: expires, AccountIDs: accounts}
+	}
+	live := view("a", "ACTIVE", given, &future, "acc-a", "acc-b")
+	live.Permissions = []string{"ACCOUNTS_ALL"}
+
+	consents, err := b.uc.GetConsents(ctx, "")
+	require.NoError(t, err)
+	assert.Equal(t, []ConsentView{
+		live, view("c", "EXPIRED", given, &past, "acc-c"), view("d", "REVOKED", given, &past, "acc-d"), view("e", "LOGIN_ERROR", now, nil, "acc-e"),
+		view("f", "ACTIVE", now, nil, "acc-f"), view("g", "CLOSED", now, nil, "acc-g"), view("h", "CLOSED", now, nil, "acc-h"),
+	}, consents)
+}
+
+// TestGetLoans tests the contracts of every company, and how many authorizations did not answer.
+func TestGetLoans(t *testing.T) {
+	other := overview("b", "two", "ACTIVE")
+	other.CompanyID, other.BankName = companyB, "Itaú"
+
+	b := newBench(t)
+	b.connections.EXPECT().FindOverviews(whatever, "").Return([]domain.ConnectionOverview{overview("a", "one", "ACTIVE"), other, overview("c", "down", "ACTIVE")}, nil)
+	b.bank.EXPECT().ListLoans(whatever, "one").Return(nil, nil)
+	b.bank.EXPECT().ListLoans(whatever, "two").Return([]domain.BankLoan{{ID: "ipoc"}}, nil)
+	b.bank.EXPECT().ListLoans(whatever, "down").Return(nil, errDown)
+
+	loans, failed, err := b.uc.GetLoans(ctx, "")
+	require.NoError(t, err)
+	assert.Equal(t, 1, failed)
+	assert.Equal(t, []LoanView{{CompanyID: companyB, BankLoan: domain.BankLoan{ID: "ipoc", Bank: "Itaú"}}}, loans)
+}
+
+// TestProviderThatCanNotDescribe tests the direct Open Finance provider, which only brings lines: what is stored is still listed.
+func TestProviderThatCanNotDescribe(t *testing.T) {
+	b := newBench(t)
+	b.uc.Provider = domain.NewMockOpenFinanceProvider(gomock.NewController(t))
+	b.connections.EXPECT().FindOverviews(whatever, "").Return([]domain.ConnectionOverview{overview("a", "one", "ACTIVE")}, nil).Times(3)
+
+	accounts, err := b.uc.GetAccounts(ctx, "")
 	require.NoError(t, err)
 	assert.Len(t, accounts, 1)
-	consents, err := uc.ListConsents(context.Background(), "")
+
+	consents, err := b.uc.GetConsents(ctx, "")
 	require.NoError(t, err)
 	assert.Len(t, consents, 1)
+
+	loans, failed, err := b.uc.GetLoans(ctx, "")
+	require.NoError(t, err)
+	assert.Equal(t, []LoanView{}, loans)
+	assert.Zero(t, failed)
+}
+
+// TestOverviewFailures tests that the database being down does not look like nothing being connected.
+func TestOverviewFailures(t *testing.T) {
+	b := newBench(t)
+	b.connections.EXPECT().FindOverviews(whatever, "").Return(nil, errDown).Times(4)
+
+	_, err := b.uc.GetAccounts(ctx, "")
+	require.ErrorIs(t, err, errDown)
+
+	_, err = b.uc.GetConsents(ctx, "")
+	require.ErrorIs(t, err, errDown)
+
+	_, _, err = b.uc.GetLoans(ctx, "")
+	require.ErrorIs(t, err, errDown)
+
+	_, err = b.uc.GetStatement(ctx, domain.StatementFilter{})
+	require.ErrorIs(t, err, errDown)
 }

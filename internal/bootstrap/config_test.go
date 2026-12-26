@@ -2,7 +2,9 @@ package bootstrap
 
 import (
 	"testing"
+	"time"
 
+	"github.com/LerianStudio/midaz-plugin-openfinance/internal/services/command"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -19,7 +21,6 @@ func TestConfig_PostgreSQLDSN_DiscreteParams(t *testing.T) {
 	assert.False(t, cfg.IsExternalDatabase())
 	expectedDSN := "host=db.internal port=5432 user=midaz_user password=secret_password dbname=openfinance_db sslmode=disable"
 	assert.Equal(t, expectedDSN, cfg.PostgreSQLDSN())
-	assert.Equal(t, "host=db.internal port=5432 user=midaz_user dbname=openfinance_db sslmode=disable", cfg.RedactedPostgreSQLDSN())
 }
 
 func TestConfig_PostgreSQLDSN_DatabaseURLPriority(t *testing.T) {
@@ -31,7 +32,6 @@ func TestConfig_PostgreSQLDSN_DatabaseURLPriority(t *testing.T) {
 
 	assert.True(t, cfg.IsExternalDatabase())
 	assert.Equal(t, url, cfg.PostgreSQLDSN())
-	assert.Equal(t, "DATABASE_URL (configured)", cfg.RedactedPostgreSQLDSN())
 }
 
 func TestConfig_PostgreSQLDSN_DBURIFallback(t *testing.T) {
@@ -43,7 +43,6 @@ func TestConfig_PostgreSQLDSN_DBURIFallback(t *testing.T) {
 
 	assert.True(t, cfg.IsExternalDatabase())
 	assert.Equal(t, uri, cfg.PostgreSQLDSN())
-	assert.Equal(t, "DB_URI (configured)", cfg.RedactedPostgreSQLDSN())
 }
 
 func TestConfig_Validate(t *testing.T) {
@@ -76,6 +75,24 @@ func TestConfig_Validate(t *testing.T) {
 	assert.NoError(t, cfg.Validate(), "webhook secret only required when Pluggy is enabled")
 
 	cfg = valid()
+	cfg.GatewayAPIToken = "short"
+	assert.Error(t, cfg.Validate())
+	cfg.GatewayAPIToken = cfg.InternalAPIToken
+	assert.Error(t, cfg.Validate())
+
+	cfg = valid()
+	cfg.EnableTelemetry = true
+	assert.ErrorContains(t, cfg.Validate(), "OTEL_EXPORTER_OTLP_ENDPOINT")
+	cfg.OtelColExporterEndpoint = "collector:4317"
+	assert.NoError(t, cfg.Validate())
+
+	cfg = valid()
 	cfg.PluggyWebhookSecret = "whsec_old, whsec_new"
 	assert.Equal(t, []string{"whsec_old", "whsec_new"}, cfg.PluggyWebhookSecrets())
+}
+
+// TestCommandOptions tests that the lookback is told in hours.
+func TestCommandOptions(t *testing.T) {
+	cfg := &Config{PluggyClientID: "client", MidazAccountType: "checking", LookbackWindowHours: 24}
+	assert.Equal(t, command.Options{PluggyClientID: "client", AccountType: "checking", Lookback: 24 * time.Hour}, cfg.commandOptions())
 }

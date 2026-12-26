@@ -63,29 +63,12 @@ type LedgerLine struct {
 	PaymentType        string
 }
 
-// LedgerStatement reads the statement of an account from Midaz, the source of truth for what moved.
-type LedgerStatement interface {
-	// ListBankLines returns what moved between two days, both included, in no particular order.
-	ListBankLines(ctx context.Context, accountAlias string, from, to time.Time) ([]LedgerLine, error)
-}
-
 // SyncSummary aggregates what was ingested so far across all connections.
 type SyncSummary struct {
 	AccountsTracked   int
 	TotalTransactions int
 	FailedConnections int // connections whose last sync failed
 	LastSyncAt        *time.Time
-}
-
-// OverviewRepository holds the read-only queries behind the plugin screens.
-// An empty companyID covers every company.
-type OverviewRepository interface {
-	ListConnections(ctx context.Context, companyID string) ([]ConnectionOverview, error)
-	// FindLines returns, by bank id, where the reconciliation of the lines stands.
-	FindLines(ctx context.Context, bankTxIDs []string) (map[string]ProcessedTransaction, error)
-	// ListLineChanges returns the lines of every company ingested after (since, afterID), oldest first, without the opening balances.
-	ListLineChanges(ctx context.Context, since time.Time, afterID string, limit int) ([]StatementLine, error)
-	GetSyncSummary(ctx context.Context, companyID string) (*SyncSummary, error)
 }
 
 // BankConsent is the authorization the account holder gave at the bank.
@@ -103,31 +86,4 @@ type ConnectionDetailsProvider interface {
 	ListAccounts(ctx context.Context, consentID string) ([]BankAccount, error)
 	// GetConsent returns the most recent consent, or nil when the provider has none.
 	GetConsent(ctx context.Context, consentID string) (*BankConsent, error)
-}
-
-// Direction values exposed by the API, whatever the provider wording (CREDITO/DEBITO).
-const (
-	DirectionCredit = "CREDIT"
-	DirectionDebit  = "DEBIT"
-)
-
-// Direction translates the stored credit/debit type.
-func (t CreditDebitType) Direction() string {
-	if t == CreditDebitDebit {
-		return DirectionDebit
-	}
-	return DirectionCredit
-}
-
-// IsCardReconciliation reports whether the line is, or may still turn out to be, a card settlement:
-// waiting for the reconciler, or already posted against a receivables account.
-func (t *ProcessedTransaction) IsCardReconciliation() bool {
-	switch t.Status {
-	case TxStatusAwaitingReconciliation, TxStatusSettledViaReceivables:
-		return true
-	case TxStatusPostedAfterReconciliation:
-		return t.SourceAccountAlias != "" && t.SourceAccountAlias != ExternalBRLAccountAlias
-	default:
-		return false
-	}
 }

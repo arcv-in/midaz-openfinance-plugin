@@ -1,5 +1,7 @@
 # Specification & Architecture: Pluggy Open Finance Provider
 
+> Historical plan. The file names below are from the first version; the current layout is in [02 - Technical Architecture](02-TECHNICAL-ARCHITECTURE.md#21-directory-structure).
+
 ## 1. Executive Summary
 
 The **Pluggy Provider** enables the Midaz Open Finance Plugin to ingest bank statements and transaction feeds from over 30+ Brazilian financial institutions, fintechs, and credit card issuers via the Pluggy Aggregator API.
