@@ -55,7 +55,6 @@ services:
       - POSTGRES_DB=plugin_openfinance
     volumes:
       - plugin-pgdata:/var/lib/postgresql/data
-      - ./migrations/000001_init_schema.up.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U midaz -d plugin_openfinance"]
       interval: 5s

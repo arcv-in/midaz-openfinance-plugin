@@ -7,7 +7,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/LerianStudio/midaz-plugin-openfinance/internal/bootstrap"
+	"github.com/LerianStudio/midaz-plugin-openfinance/internal/domain"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -16,10 +16,10 @@ func newAccountsTestClient(t *testing.T, h http.HandlerFunc) *Client {
 	t.Helper()
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
-	return NewMidazClient(&bootstrap.Config{
-		MidazOnboardingURL:  srv.URL,
-		MidazOrganizationID: "org-1",
-		MidazLedgerID:       "led-1",
+	return NewClient(Options{
+		OnboardingURL:  srv.URL,
+		OrganizationID: "org-1",
+		LedgerID:       "led-1",
 	})
 }
 
@@ -29,7 +29,7 @@ func TestGetAccountByAliasNotFound(t *testing.T) {
 		w.WriteHeader(http.StatusNotFound)
 	})
 	_, err := c.GetAccountByAlias(context.Background(), "@merchant_alpha")
-	assert.ErrorIs(t, err, ErrAccountNotFound)
+	assert.ErrorIs(t, err, domain.ErrAccountNotFound)
 }
 
 func TestCreateAccountSendsParentAndReturnsAccount(t *testing.T) {
@@ -57,7 +57,7 @@ func TestCreateAccountSurfacesMidazError(t *testing.T) {
 	})
 	alias := "@x"
 	_, err := c.CreateAccount(context.Background(), &CreateAccountInput{AssetCode: "BRL", Alias: &alias, Type: "deposit"})
-	var apiErr *APIError
+	var apiErr *domain.MidazError
 	require.ErrorAs(t, err, &apiErr)
 	assert.Equal(t, 400, apiErr.StatusCode)
 	assert.Equal(t, "0029", apiErr.Code)

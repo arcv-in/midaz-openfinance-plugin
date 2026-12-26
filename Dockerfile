@@ -32,7 +32,6 @@ RUN addgroup -S midaz && adduser -S midaz -G midaz
 USER midaz
 
 COPY --from=builder /bin/plugin-openfinance /app/plugin-openfinance
-COPY --from=builder /src/migrations /app/migrations
 COPY --from=builder /src/.env.example /app/.env.example
 
 EXPOSE 8085

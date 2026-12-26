@@ -47,40 +47,14 @@ type OpenFinanceProvider interface {
 
 	// FetchTransactions retrieves historical transactions within a date window.
 	FetchTransactions(ctx context.Context, accountID string, fromDate, toDate time.Time, page, pageSize int) (*TransactionPage, error)
-
-	// HealthCheck validates connectivity to the upstream provider.
-	HealthCheck(ctx context.Context) error
 }
 ```
 
 ---
 
-## 4. The Provider Factory
+## 4. Choosing the Provider
 
-The application service uses a factory pattern to instantiate the appropriate adapter during startup:
-
-```go
-package providers
-
-import (
-	"fmt"
-	"github.com/LerianStudio/midaz-plugin-openfinance/internal/bootstrap"
-	"github.com/LerianStudio/midaz-plugin-openfinance/internal/domain"
-	"github.com/LerianStudio/midaz-plugin-openfinance/internal/adapters/providers/openfinance"
-	"github.com/LerianStudio/midaz-plugin-openfinance/internal/adapters/providers/pluggy"
-)
-
-func NewProviderFactory(cfg *bootstrap.Config) (domain.OpenFinanceProvider, error) {
-	switch cfg.Provider {
-	case "openfinance":
-		return openfinance.NewDirectOpenFinanceClient(cfg)
-	case "pluggy":
-		return pluggy.NewPluggyClient(cfg)
-	default:
-		return nil, fmt.Errorf("unsupported provider: %s (supported: 'openfinance', 'pluggy')", cfg.Provider)
-	}
-}
-```
+`NewBanks`, in `internal/bootstrap/banks.go`, builds the adapter named by `PROVIDER` at startup and refuses any other value. Pluggy can also be configured beside the direct provider, by setting `PLUGGY_CLIENT_ID`: its routes then exist, and both uses share one client.
 
 ---
 
@@ -90,5 +64,5 @@ To add another aggregation or banking provider:
 1. Create a new subpackage under `internal/adapters/providers/<provider_name>`.
 2. Implement the `domain.OpenFinanceProvider` interface methods.
 3. Map upstream vendor JSON payloads into `domain.BankTransaction`.
-4. Register the new provider key in `NewProviderFactory`.
+4. Add the new provider key to `NewBanks`.
 5. Add vendor-specific environment variables to `internal/bootstrap/config.go` with `default:""`.

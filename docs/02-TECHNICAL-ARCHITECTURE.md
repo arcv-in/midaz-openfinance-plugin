@@ -70,45 +70,39 @@ To ensure seamless maintainability and code parity with Midaz core components (`
 ### 2.1. Directory Structure
 
 ```
-plugins/plugin-openfinance/
-├── cmd/
-│   └── app/
-│       └── main.go                  # Service entrypoint, env initialization, lifecycle
+midaz-openfinance-plugin/
+├── cmd/app/main.go                 # bootstrap.InitServers and Run
 ├── internal/
 │   ├── bootstrap/
-│   │   ├── config.go                # Top-level configuration struct with env tags
-│   │   └── service.go               # Dependency injection container & server runner
-│   ├── domain/
-│   │   ├── provider.go              # OpenFinanceProvider interface & transaction contracts
-│   │   ├── account_mapping.go       # Bank account to Midaz account association
-│   │   └── sync_state.go            # Checkpoint metadata & idempotency records
+│   │   ├── config.go               # Environment variables and their validation
+│   │   ├── service.go              # InitServers (opens everything) and Run (serves until it is told to stop)
+│   │   ├── app.go                  # Connects repositories and clients to the use cases, and these to the routes
+│   │   ├── banks.go                # Chooses the provider by PROVIDER
+│   │   └── sync-worker.go          # Syncs every active connection on an interval, or as soon as a bank is connected
+│   ├── domain/                     # Entities, rules and typed errors. No database, no HTTP
 │   ├── services/
-│   │   ├── command/
-│   │   │   ├── sync_transactions.go # Orchestrates batch pulling and ledger posting
-│   │   │   └── ensure_account.go    # Validates and creates @external/BRL account
-│   │   └── query/
-│   │       ├── get_manifest.go      # Provides Midaz Console manifest
-│   │       └── get_sync_status.go   # Queries sync health and execution history
+│   │   ├── command/                # One file per operation that changes something (create-connection.go, sync-connection.go...)
+│   │   └── query/                  # One file per operation that only reads (get-statement.go, get-loans.go...)
 │   └── adapters/
-│       ├── http/
-│       │   └── in/
-│       │       ├── router.go        # Fiber web router setup & middleware attachment
-│       │       ├── manifest.go      # /api/manifest handler
-│       │       ├── sync_handler.go  # Manual sync trigger handler
-│       │       └── health.go        # Health check handler
-│       ├── http/
-│       │   └── out/
-│       │       └── midaz/
-│       │           └── client.go    # Midaz HTTP client (account lookup, transaction posting)
-│       ├── providers/
-│       │   ├── factory.go           # Instantiates provider based on cfg.Provider
-│       │   ├── openfinance/
-│       │   │   └── client.go        # Direct Open Finance Brasil (mTLS, JWS, FAPI)
-│       │   └── pluggy/
-│       │       └── client.go        # Pluggy aggregator client
-│       └── storage/
-│           └── postgres/            # Checkpoint and idempotency persistence
+│       ├── http/in/                # Fiber routes, access rules and handlers. Errors become HTTP only in http.go
+│       ├── http/out/midaz/         # Client of Midaz: accounts, postings and statement
+│       ├── postgres/               # Connection, migrator and one package per entity
+│       │   ├── connection/         #   <entity>.postgresql.go, its generated _mock.go and its test
+│       │   ├── checkpoint/
+│       │   ├── transaction/
+│       │   └── migrations/         #   Embedded in the binary; new migrations go here
+│       └── providers/
+│           ├── openfinance/        # Direct Open Finance Brasil (mTLS, JWS, FAPI)
+│           └── pluggy/             # Pluggy client and the verification of its webhooks
+├── test/
+│   ├── endpoints/                  # Every route over HTTP on a real PostgreSQL
+│   └── integration/midaz/          # Client contract against a real Midaz
+└── docs/
 ```
+
+- Each repository and client declares its interface beside the implementation. `go generate ./...` rebuilds the mocks.
+- Every use case, query and external call opens an OpenTelemetry span (`command.*`, `query.*`, `postgres.*`). They are exported only with `ENABLE_TELEMETRY=true` and `OTEL_EXPORTER_OTLP_ENDPOINT`.
+- Each request is logged with its method, path, status, duration and `X-Request-Id`. The body and the query string are never logged.
 
 ---
 

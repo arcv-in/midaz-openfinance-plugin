@@ -24,7 +24,7 @@ type BankTransaction struct {
 	Amount           decimal.Decimal `json:"amount"`
 	CreditDebitType  CreditDebitType `json:"creditDebitType"`
 	Description      string          `json:"description"`
-	PayerDocument    string          `json:"payerDocument,omitempty"` // CNPJ of who sent a credit, see CompanyDocument
+	PayerDocument    string          `json:"payerDocument,omitempty"`    // CNPJ of who sent a credit, see CompanyDocument
 	CounterpartyName string          `json:"counterpartyName,omitempty"` // who sent a credit or received a debit, when the bank informs it
 	PaymentType      string          `json:"paymentType"`                // PIX, TED, BOLETO... as the provider names it
 	Currency         string          `json:"currency"`
@@ -46,14 +46,28 @@ type TransactionPage struct {
 
 // BankAccount represents an external bank account discovered through Open Finance.
 type BankAccount struct {
-	ID          string `json:"id"`
-	BrandName   string `json:"brandName"`
-	CompeCode   string `json:"compeCode"`
-	BranchCode  string `json:"branchCode"`
-	Number      string `json:"number"`
-	CheckDigit  string `json:"checkDigit"`
-	Type        string `json:"type"`
-	Currency    string `json:"currency"`
+	ID         string `json:"id"`
+	BrandName  string `json:"brandName"`
+	CompeCode  string `json:"compeCode"`
+	BranchCode string `json:"branchCode"`
+	Number     string `json:"number"`
+	CheckDigit string `json:"checkDigit"`
+	Type       string `json:"type"`
+	Currency   string `json:"currency"`
 
 	Balance *decimal.Decimal `json:"balance,omitempty"` // nil when the provider does not inform it
+}
+
+// Direction values exposed by the API, whatever the provider wording (CREDITO/DEBITO).
+const (
+	DirectionCredit = "CREDIT"
+	DirectionDebit  = "DEBIT"
+)
+
+// Direction translates the stored credit/debit type.
+func (t CreditDebitType) Direction() string {
+	if t == CreditDebitDebit {
+		return DirectionDebit
+	}
+	return DirectionCredit
 }

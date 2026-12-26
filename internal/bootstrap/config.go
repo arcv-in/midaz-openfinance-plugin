@@ -3,9 +3,13 @@ package bootstrap
 import (
 	"fmt"
 	"strings"
+	"time"
+
+	"github.com/LerianStudio/midaz-plugin-openfinance/internal/services/command"
 )
 
-const ApplicationName = "plugin-openfinance"
+// ApplicationName is the name of the service in logs and traces.
+const ApplicationName = "midaz-plugin-openfinance"
 
 // MinSecretLength is the minimum length accepted for shared secrets loaded from env.
 const MinSecretLength = 32
@@ -72,13 +76,11 @@ type Config struct {
 	// in X-Arcv-Company-Id. Empty = the user-facing /v1 routes only accept INTERNAL_API_TOKEN.
 	GatewayAPIToken string `env:"GATEWAY_API_TOKEN"`
 
-	// Telemetry & Logging
-	OtelServiceName         string `env:"OTEL_RESOURCE_SERVICE_NAME" default:"plugin-openfinance"`
-	OtelLibraryName         string `env:"OTEL_LIBRARY_NAME" default:"midaz-plugin-openfinance"`
-	OtelServiceVersion      string `env:"OTEL_RESOURCE_SERVICE_VERSION" default:"v1.0.0"`
-	OtelDeploymentEnv       string `env:"OTEL_RESOURCE_DEPLOYMENT_ENVIRONMENT" default:"development"`
-	OtelColExporterEndpoint string `env:"OTEL_EXPORTER_OTLP_ENDPOINT" default:""`
+	// Traces and metrics, sent to an OpenTelemetry collector.
 	EnableTelemetry         bool   `env:"ENABLE_TELEMETRY" default:"false"`
+	OtelServiceVersion      string `env:"OTEL_RESOURCE_SERVICE_VERSION"`
+	OtelDeploymentEnv       string `env:"OTEL_RESOURCE_DEPLOYMENT_ENVIRONMENT"`
+	OtelColExporterEndpoint string `env:"OTEL_EXPORTER_OTLP_ENDPOINT"`
 }
 
 // PostgreSQLDSN builds the PostgreSQL connection string.
@@ -100,21 +102,9 @@ func (c *Config) IsExternalDatabase() bool {
 	return c.DatabaseURL != "" || c.DBURI != ""
 }
 
-// RedactedPostgreSQLDSN returns a safe representation of the DSN with passwords hidden for logging.
-func (c *Config) RedactedPostgreSQLDSN() string {
-	if c.DatabaseURL != "" {
-		return "DATABASE_URL (configured)"
-	}
-	if c.DBURI != "" {
-		return "DB_URI (configured)"
-	}
-	return fmt.Sprintf("host=%s port=%s user=%s dbname=%s sslmode=%s",
-		c.DBHost, c.DBPort, c.DBUser, c.DBName, c.DBSSLMode)
-}
-
 // PluggyEnabled reports whether the Pluggy integration (and its webhook) is active.
 func (c *Config) PluggyEnabled() bool {
-	return c.PluggyClientID != "" || c.Provider == "pluggy"
+	return c.PluggyClientID != "" || c.Provider == providerPluggy
 }
 
 // PluggyWebhookSecrets returns the configured Pluggy signing secrets.
@@ -146,5 +136,16 @@ func (c *Config) Validate() error {
 	if c.PluggyEnabled() && len(c.PluggyWebhookSecrets()) == 0 {
 		return fmt.Errorf("config: PLUGGY_WEBHOOK_SECRET is required when the Pluggy provider is enabled")
 	}
+	if c.EnableTelemetry && c.OtelColExporterEndpoint == "" {
+		return fmt.Errorf("config: OTEL_EXPORTER_OTLP_ENDPOINT is required when ENABLE_TELEMETRY is true")
+	}
 	return nil
+}
+
+func (c *Config) commandOptions() command.Options {
+	return command.Options{
+		PluggyClientID: c.PluggyClientID,
+		AccountType:    c.MidazAccountType,
+		Lookback:       time.Duration(c.LookbackWindowHours) * time.Hour,
+	}
 }

@@ -6,7 +6,6 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/LerianStudio/midaz-plugin-openfinance/internal/bootstrap"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -35,8 +34,7 @@ func TestGetConsentReturnsTheLatest(t *testing.T) {
 	}))
 	defer server.Close()
 
-	client, err := NewPluggyClient(&bootstrap.Config{PluggyBaseURL: server.URL})
-	require.NoError(t, err)
+	client := NewPluggyClient(Options{BaseURL: server.URL})
 	ctx := context.Background()
 
 	consent, err := client.GetConsent(ctx, "item-1")

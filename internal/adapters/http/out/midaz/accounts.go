@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -12,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	libCommons "github.com/LerianStudio/lib-commons/v2/commons"
 	"github.com/LerianStudio/midaz-plugin-openfinance/internal/domain"
 )
 
@@ -29,29 +29,6 @@ const (
 	SourceName = "midaz-plugin-openfinance"
 )
 
-// ErrAccountNotFound is returned when Midaz answers 404 for an account lookup.
-var ErrAccountNotFound = errors.New("midaz account not found")
-
-// APIError carries the status and the error body returned by Midaz, so callers can surface it as is.
-type APIError struct {
-	Operation  string
-	StatusCode int
-	Code       string `json:"code"`
-	Title      string `json:"title"`
-	Message    string `json:"message"`
-}
-
-func (e *APIError) Error() string {
-	detail := strings.TrimSpace(e.Message)
-	if detail == "" {
-		detail = strings.TrimSpace(e.Title)
-	}
-	if e.Code != "" {
-		return fmt.Sprintf("midaz %s failed (HTTP %d, code %s): %s", e.Operation, e.StatusCode, e.Code, detail)
-	}
-	return fmt.Sprintf("midaz %s failed (HTTP %d): %s", e.Operation, e.StatusCode, detail)
-}
-
 // CreateAccountInput mirrors the subset of Midaz's CreateAccountInput used by the plugin.
 type CreateAccountInput struct {
 	Name            string         `json:"name"`
@@ -65,17 +42,27 @@ type CreateAccountInput struct {
 
 func (c *Client) accountsURL() string {
 	return fmt.Sprintf("%s/v1/organizations/%s/ledgers/%s/accounts",
-		c.cfg.MidazOnboardingURL, c.cfg.MidazOrganizationID, c.cfg.MidazLedgerID)
+		c.options.OnboardingURL, c.options.OrganizationID, c.options.LedgerID)
 }
 
-// GetAccountByID returns the account or ErrAccountNotFound.
+// GetAccountByID returns the account or domain.ErrAccountNotFound.
 func (c *Client) GetAccountByID(ctx context.Context, id string) (*domain.MidazAccount, error) {
+	_, tracer, _, _ := libCommons.NewTrackingFromContext(ctx)
+
+	ctx, span := tracer.Start(ctx, "midaz.get_account")
+	defer span.End()
+
 	return c.getAccount(ctx, "get account by id", c.accountsURL()+"/"+url.PathEscape(id))
 }
 
-// GetAccountByAlias returns the account or ErrAccountNotFound. Midaz omits the metadata when reading
+// GetAccountByAlias returns the account or domain.ErrAccountNotFound. Midaz omits the metadata when reading
 // by alias, so the account is read again by id.
 func (c *Client) GetAccountByAlias(ctx context.Context, alias string) (*domain.MidazAccount, error) {
+	_, tracer, _, _ := libCommons.NewTrackingFromContext(ctx)
+
+	ctx, span := tracer.Start(ctx, "midaz.get_account_by_alias")
+	defer span.End()
+
 	acc, err := c.getAccount(ctx, "get account by alias", c.accountsURL()+"/alias/"+url.PathEscape(alias))
 	if err != nil {
 		return nil, err
@@ -97,7 +84,7 @@ func (c *Client) getAccount(ctx context.Context, op, reqURL string) (*domain.Mid
 	defer resp.Body.Close()
 
 	if resp.StatusCode == http.StatusNotFound {
-		return nil, ErrAccountNotFound
+		return nil, domain.ErrAccountNotFound
 	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, readAPIError(op, resp)
@@ -113,6 +100,11 @@ func (c *Client) getAccount(ctx context.Context, op, reqURL string) (*domain.Mid
 // ListMotherAccounts returns the accounts the plugin marked as mother accounts (client CNPJ accounts),
 // of one company when companyID is given.
 func (c *Client) ListMotherAccounts(ctx context.Context, companyID string) ([]domain.MidazAccount, error) {
+	_, tracer, _, _ := libCommons.NewTrackingFromContext(ctx)
+
+	ctx, span := tracer.Start(ctx, "midaz.list_mother_accounts")
+	defer span.End()
+
 	const pageSize = 100
 
 	// Midaz only honours one metadata filter per request, so the narrower one is sent and the role
@@ -178,6 +170,11 @@ func (c *Client) listAccounts(ctx context.Context, metadataKey, value string, pa
 
 // CreateAccount creates an account in Midaz and returns it.
 func (c *Client) CreateAccount(ctx context.Context, input *CreateAccountInput) (*domain.MidazAccount, error) {
+	_, tracer, _, _ := libCommons.NewTrackingFromContext(ctx)
+
+	ctx, span := tracer.Start(ctx, "midaz.create_account")
+	defer span.End()
+
 	const op = "create account"
 
 	body, err := json.Marshal(input)
@@ -213,6 +210,11 @@ func (c *Client) CreateAccount(ctx context.Context, input *CreateAccountInput) (
 
 // DeleteAccount removes an account. Used to undo a subaccount when the connection cannot be saved.
 func (c *Client) DeleteAccount(ctx context.Context, id string) error {
+	_, tracer, _, _ := libCommons.NewTrackingFromContext(ctx)
+
+	ctx, span := tracer.Start(ctx, "midaz.delete_account")
+	defer span.End()
+
 	const op = "delete account"
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, c.accountsURL()+"/"+url.PathEscape(id), nil)
@@ -234,7 +236,7 @@ func (c *Client) DeleteAccount(ctx context.Context, id string) error {
 }
 
 func readAPIError(op string, resp *http.Response) error {
-	apiErr := &APIError{Operation: op, StatusCode: resp.StatusCode}
+	apiErr := &domain.MidazError{Operation: op, StatusCode: resp.StatusCode}
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
 	if len(raw) > 0 {
 		if err := json.Unmarshal(raw, apiErr); err != nil || (apiErr.Message == "" && apiErr.Title == "") {

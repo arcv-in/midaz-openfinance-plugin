@@ -1,5 +1,7 @@
 # Open Finance Brasil Implementation Plan: Epics, User Stories & Tasks
 
+> Historical plan. The file names below are from the first version; the current layout is in [02 - Technical Architecture](02-TECHNICAL-ARCHITECTURE.md#21-directory-structure).
+
 Based on the official specifications from [OpenBanking-Brasil/openapi](https://github.com/OpenBanking-Brasil/openapi):
 * **Consents API:** `v3.3.1` ([specs/openfinance-brasil/consents-3.3.1.yml](../specs/openfinance-brasil/consents-3.3.1.yml))
 * **Accounts API:** `v2.4.2` ([specs/openfinance-brasil/accounts-2.4.2.yml](../specs/openfinance-brasil/accounts-2.4.2.yml))
