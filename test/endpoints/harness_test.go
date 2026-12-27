@@ -30,6 +30,7 @@ import (
 	"github.com/LerianStudio/midaz-plugin-openfinance/internal/services/command"
 	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
+	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/require"
 )
 
@@ -49,11 +50,25 @@ type outside struct {
 	numbers  map[string]string         // account number by Pluggy item, for the ones that are not the id of the item
 	lines    []map[string]any          // of every bank account
 	down     bool                      // Midaz answers 503
+	strict   bool                      // Midaz refuses a debit above the balance, as the real one always does
 
 	operations map[string][]map[string]any // Midaz operations by account id
 }
 
-// post keeps the legs of a transaction as operations, like Midaz does.
+// balance adds up the operations of a Midaz account.
+func (o *outside) balance(account string) decimal.Decimal {
+	total := decimal.Zero
+	for _, op := range o.operations[account] {
+		value := decimal.RequireFromString(fmt.Sprint(op["amount"].(map[string]any)["value"]))
+		if op["type"] == "DEBIT" {
+			value = value.Neg()
+		}
+		total = total.Add(value)
+	}
+	return total
+}
+
+// post keeps the legs of a transaction as operations, like Midaz does. It returns "" for a refused one.
 func (o *outside) post(r *http.Request) string {
 	type leg struct {
 		AccountAlias string         `json:"accountAlias"`
@@ -73,6 +88,13 @@ func (o *outside) post(r *http.Request) string {
 		} `json:"send"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&tx)
+	for _, l := range tx.Send.Source.From {
+		for account, a := range o.accounts {
+			if o.strict && a["alias"] == l.AccountAlias && o.balance(account).LessThan(decimal.RequireFromString(fmt.Sprint(l.Amount["value"]))) {
+				return ""
+			}
+		}
+	}
 	id := uuid.NewString()
 	for kind, legs := range map[string][]leg{"DEBIT": tx.Send.Source.From, "CREDIT": tx.Send.Distribute.To} {
 		for _, l := range legs {
@@ -149,7 +171,12 @@ func (o *outside) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	wanted := parts[len(parts)-1]
 	switch {
 	case parts[0] == "transactions":
-		answer(201, map[string]any{"id": o.post(r)})
+		id := o.post(r)
+		if id == "" {
+			answer(422, map[string]any{"code": "0018", "message": "insufficient funds"})
+			return
+		}
+		answer(201, map[string]any{"id": id})
 	case wanted == "operations":
 		answer(200, map[string]any{"items": o.operations[parts[1]]})
 	case r.Method == "POST":

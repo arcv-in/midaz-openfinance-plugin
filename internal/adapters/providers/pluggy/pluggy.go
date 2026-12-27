@@ -3,6 +3,7 @@ package pluggy
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -538,6 +539,8 @@ func (c *PluggyClient) FetchTransactions(ctx context.Context, accountID string, 
 		}
 	}
 
+	oldestFirst(txs)
+
 	return &domain.TransactionPage{
 		Transactions: txs,
 		CurrentPage:  1,
@@ -565,7 +568,18 @@ func (c *PluggyClient) FetchTransactionsByID(ctx context.Context, accountID stri
 		}
 		txs = append(txs, found...)
 	}
+
+	oldestFirst(txs)
+
 	return txs, nil
+}
+
+// oldestFirst puts the lines in the order they happened. Pluggy answers the newest first, and the ledger refuses a debit
+// above the balance, so a debit must not be posted before the credits that paid for it. Credits go first at the same time.
+func oldestFirst(txs []domain.BankTransaction) {
+	slices.SortStableFunc(txs, func(a, b domain.BankTransaction) int {
+		return cmp.Or(a.BookingDateTime.Compare(b.BookingDateTime), cmp.Compare(a.CreditDebitType, b.CreditDebitType))
+	})
 }
 
 // FetchTransactionsFromLink fetches transactions from a relative or absolute URL (such as createdTransactionsLink).
@@ -635,6 +649,8 @@ func (c *PluggyClient) FetchAllTransactionsFromLink(ctx context.Context, link st
 		}
 		currentLink = *next
 	}
+
+	oldestFirst(allTxs)
 
 	return allTxs, nil
 }
