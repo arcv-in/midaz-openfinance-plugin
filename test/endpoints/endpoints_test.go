@@ -235,3 +235,18 @@ func TestLedgerDownIsABadGateway(t *testing.T) {
 	e.setDown(false)
 	e.call("", "POST", "/v1/internal/transactions/L1/post", "", 200)
 }
+
+// TestDebitsWaitForTheirCredits tests that lines the bank sends from the newest to the oldest all enter at once: Midaz
+// refuses a debit above the balance.
+func TestDebitsWaitForTheirCredits(t *testing.T) {
+	e := newEnv(t)
+	s := e.shop()
+	s.mu.Lock()
+	s.strict = true
+	s.mu.Unlock()
+
+	spent, received := line("spent", 5500, "DEBIT"), line("received", 5000, "CREDIT")
+	received["date"] = time.Now().UTC().Add(-48 * time.Hour).Format(time.RFC3339)
+	s.bring(spent, received)
+	require.Len(t, items(e.call(s.company, "GET", "/v1/transactions?q=linha", "", 200)), 2)
+}
