@@ -13,6 +13,7 @@ import (
 	"github.com/LerianStudio/midaz-plugin-openfinance/internal/adapters/postgres/transaction"
 	"github.com/LerianStudio/midaz-plugin-openfinance/internal/adapters/providers/pluggy"
 	"github.com/LerianStudio/midaz-plugin-openfinance/internal/domain"
+	"github.com/LerianStudio/midaz-plugin-openfinance/internal/services"
 )
 
 const (
@@ -32,6 +33,8 @@ type UseCase struct {
 	MidazRepo       midaz.Repository
 	// PluggyRepo is nil when Pluggy is not configured. Only the routes of Pluggy use it.
 	PluggyRepo pluggy.Repository
+	// Passport is the application of Pluggy of the companies that have their own, used in place of PluggyRepo and Provider.
+	Passport *services.Passport
 	// Provider is who brings the lines of the syncs. The details of an account are only read when it is also a
 	// domain.ConnectionDetailsProvider.
 	Provider domain.OpenFinanceProvider
@@ -46,10 +49,27 @@ func (uc *UseCase) details() domain.ConnectionDetailsProvider {
 	return provider
 }
 
+// detailsOf returns who describes a connection that canDescribe accepts.
+func (uc *UseCase) detailsOf(ctx context.Context, c domain.ConnectionOverview) (domain.ConnectionDetailsProvider, error) {
+	if c.PluggyClientID == "" {
+		return uc.details(), nil
+	}
+
+	return uc.Passport.OfConnection(ctx, c.CompanyID, c.PluggyClientID)
+}
+
 func (uc *UseCase) canDescribe(c domain.ConnectionOverview) bool {
+	if domain.ConnectionIsOver(c.Status) || c.ConsentID == "" {
+		return false
+	}
+
+	if c.PluggyClientID != "" {
+		return true
+	}
+
 	provider := uc.details()
 
-	return provider != nil && !domain.ConnectionIsOver(c.Status) && c.ConsentID != "" && c.Provider == provider.GetName()
+	return provider != nil && c.Provider == provider.GetName()
 }
 
 // forEachConsent calls the provider once per distinct consent, with the first connection that has it. A provider failure is

@@ -20,7 +20,12 @@ func (uc *UseCase) RefreshConnection(ctx context.Context, companyID, connectionI
 		return "", err
 	}
 
-	item, err := uc.PluggyRepo.GetItem(ctx, conn.ConsentID)
+	bank, err := uc.pluggyOf(ctx, conn)
+	if err != nil {
+		return "", err
+	}
+
+	item, err := bank.GetItem(ctx, conn.ConsentID)
 	if err != nil {
 		return "", err
 	}

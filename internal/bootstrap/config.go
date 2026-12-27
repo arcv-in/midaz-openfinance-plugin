@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/LerianStudio/midaz-plugin-openfinance/internal/services/command"
+	"github.com/LerianStudio/midaz-plugin-openfinance/internal/vault"
 )
 
 // ApplicationName is the name of the service in logs and traces.
@@ -66,6 +67,9 @@ type Config struct {
 	// Signing secret(s) of the Pluggy application (whsec_...), comma-separated during rotation.
 	// Required whenever the Pluggy webhook endpoint is enabled.
 	PluggyWebhookSecret string `env:"PLUGGY_WEBHOOK_SECRET"`
+	// Encrypts the secrets of the companies that have their own Pluggy application, 64 hexadecimal characters.
+	// Empty = companies cannot have one.
+	PluggyCredentialsKey string `env:"PLUGGY_CREDENTIALS_ENCRYPTION_KEY"`
 
 	// Shared secret of the Arcv internal API, required as "Authorization: Bearer <token>" on
 	// /v1/internal/* (called by the Arcv reconciler and by the receivables plugin). Same value
@@ -136,10 +140,21 @@ func (c *Config) Validate() error {
 	if c.PluggyEnabled() && len(c.PluggyWebhookSecrets()) == 0 {
 		return fmt.Errorf("config: PLUGGY_WEBHOOK_SECRET is required when the Pluggy provider is enabled")
 	}
+	if _, err := c.credentialsVault(); err != nil {
+		return fmt.Errorf("config: PLUGGY_CREDENTIALS_ENCRYPTION_KEY must have 64 hexadecimal characters (openssl rand -hex 32)")
+	}
 	if c.EnableTelemetry && c.OtelColExporterEndpoint == "" {
 		return fmt.Errorf("config: OTEL_EXPORTER_OTLP_ENDPOINT is required when ENABLE_TELEMETRY is true")
 	}
 	return nil
+}
+
+// credentialsVault returns nil without a key.
+func (c *Config) credentialsVault() (*vault.Vault, error) {
+	if c.PluggyCredentialsKey == "" {
+		return nil, nil
+	}
+	return vault.New(c.PluggyCredentialsKey)
 }
 
 func (c *Config) commandOptions() command.Options {

@@ -117,6 +117,11 @@ func TestEveryRouteWorks(t *testing.T) {
 	require.ElementsMatch(t, []string{"L1", "L2", "L3", "L4"}, seen)
 	e.call(s.company, "DELETE", "/v1/connections/"+s.connection, "", 204)
 
+	e.apps["passport"] = "hidden"
+	e.call(s.company, "PUT", "/v1/pluggy/credential", `{"clientId":"passport","clientSecret":"hidden"}`, 200)
+	e.call(s.company, "GET", "/v1/pluggy/credential", "", 200)
+	e.call(s.company, "DELETE", "/v1/pluggy/credential", "", 204)
+
 	for _, route := range e.routes() {
 		assert.True(t, e.called[route], "no successful call to %s", route)
 	}
@@ -162,7 +167,7 @@ func TestBadInputIsNeverAServerError(t *testing.T) {
 	values := append([]string{"-1", "99999999999999999999", "0000-00-00", "0000-01-01", "9999-12-31", "2026-02-30", "'"}, ids...)
 	params := []string{"connectionId", "type", "q", "from", "to", "limit", "offset", "since", "afterId", "companyId"}
 	long := strings.Repeat("a", 1000)
-	bodies := []string{"", "{", "[]", "null", `"x"`, "{}", `{"itemId":"\u0000"}`, `{"itemId":"x","accountId":"x"}`,
+	bodies := []string{`{"clientId":"\u0000","clientSecret":"x"}`, `{"clientId":"nope","clientSecret":"x"}`, `{"clientId":1}`, quoted(`{"clientId":%q,"clientSecret":"x"}`, long), "", "{", "[]", "null", `"x"`, "{}", `{"itemId":"\u0000"}`, `{"itemId":"x","accountId":"x"}`,
 		`{"itemId":"x","accountId":"x","newMotherAccount":{"name":"Loja","document":"11222333000181"}}`,
 		quoted(`{"itemId":%q,"accountId":"nope","newMotherAccount":{"name":"Loja","document":"11222333000181"}}`, s.item),
 		quoted(`{"itemId":%q,"accountId":"acc-%s","newMotherAccount":{"name":"Loja","document":"1"}}`, s.item, s.item),
@@ -199,7 +204,7 @@ func TestBadInputIsNeverAServerError(t *testing.T) {
 					check(request{method: method, path: fmt.Sprintf("%s?%s=%s", real, name, value), company: company})
 				}
 			}
-		case http.MethodPost:
+		case http.MethodPost, http.MethodPut:
 			for _, body := range bodies {
 				check(request{method: method, path: real, company: company, body: body})
 				check(request{method: method, path: real, body: body})

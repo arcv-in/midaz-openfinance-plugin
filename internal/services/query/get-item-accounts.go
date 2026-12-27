@@ -25,16 +25,26 @@ func (uc *UseCase) GetItemAccounts(ctx context.Context, companyID, itemID string
 	ctx, span := tracer.Start(ctx, "query.get_item_accounts")
 	defer span.End()
 
-	item, err := uc.PluggyRepo.GetItem(ctx, itemID)
+	bank, ownClientID, err := uc.Passport.OfCompany(ctx, companyID)
 	if err != nil {
 		return nil, err
 	}
 
-	if !item.BelongsTo(companyID) {
+	own := ownClientID != ""
+	if !own {
+		bank = uc.PluggyRepo
+	}
+
+	item, err := bank.GetItem(ctx, itemID)
+	if err != nil {
+		return nil, err
+	}
+
+	if !own && !item.BelongsTo(companyID) { // every item of the application of the company is its own
 		return nil, fmt.Errorf("%w: Pluggy item %s", domain.ErrNotFound, itemID)
 	}
 
-	accounts, err := uc.PluggyRepo.ListAccounts(ctx, itemID)
+	accounts, err := bank.ListAccounts(ctx, itemID)
 	if err != nil {
 		return nil, err
 	}
@@ -42,6 +52,10 @@ func (uc *UseCase) GetItemAccounts(ctx context.Context, companyID, itemID string
 	result := &ItemAccounts{ItemID: item.ID, Status: item.Status, Items: accounts, Count: len(accounts)}
 	if item.Connector != nil {
 		result.Institution = item.Connector.Name
+	}
+
+	if own && len(accounts) > 0 {
+		result.Institution = item.Institution(&accounts[0])
 	}
 
 	return result, nil

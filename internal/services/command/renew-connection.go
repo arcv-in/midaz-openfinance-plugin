@@ -25,7 +25,12 @@ func (uc *UseCase) RenewConnection(ctx context.Context, companyID, connectionID 
 		return nil, err
 	}
 
-	token, err := uc.PluggyRepo.CreateConnectToken(ctx, &pluggy.ConnectTokenRequest{
+	bank, err := uc.pluggyOf(ctx, conn)
+	if err != nil {
+		return nil, err
+	}
+
+	token, err := bank.CreateConnectToken(ctx, &pluggy.ConnectTokenRequest{
 		ItemID:  conn.ConsentID,
 		Options: &pluggy.ConnectTokenOptions{ClientUserID: conn.CompanyID},
 	})

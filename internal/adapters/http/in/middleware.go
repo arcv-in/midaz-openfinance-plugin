@@ -21,6 +21,10 @@ const (
 	// headerCompanyDocument carries the CNPJ of that company.
 	headerCompanyDocument = "X-Arcv-Company-Document"
 
+	// headerRole carries what the person is in that company.
+	headerRole = "X-Arcv-Role"
+	roleOwner  = "owner"
+
 	localCompanyID = "arcv_company_id"
 )
 

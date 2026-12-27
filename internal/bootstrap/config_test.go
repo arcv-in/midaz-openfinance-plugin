@@ -1,6 +1,7 @@
 package bootstrap
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -95,4 +96,14 @@ func TestConfig_Validate(t *testing.T) {
 func TestCommandOptions(t *testing.T) {
 	cfg := &Config{PluggyClientID: "client", MidazAccountType: "checking", LookbackWindowHours: 24}
 	assert.Equal(t, command.Options{PluggyClientID: "client", AccountType: "checking", Lookback: 24 * time.Hour}, cfg.commandOptions())
+}
+
+// TestPluggyCredentialsKey tests that the key is optional, and that a wrong one does not start the service.
+func TestPluggyCredentialsKey(t *testing.T) {
+	for key, valid := range map[string]bool{"": true, strings.Repeat("0a", 32): true, "short": false} {
+		cfg := &Config{DBPassword: "x", InternalAPIToken: strings.Repeat("i", MinSecretLength), PluggyCredentialsKey: key}
+		if err := cfg.Validate(); (err == nil) != valid {
+			t.Errorf("key %q: %v", key, err)
+		}
+	}
 }

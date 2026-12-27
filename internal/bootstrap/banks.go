@@ -6,6 +6,7 @@ import (
 	"github.com/LerianStudio/midaz-plugin-openfinance/internal/adapters/providers/openfinance"
 	"github.com/LerianStudio/midaz-plugin-openfinance/internal/adapters/providers/pluggy"
 	"github.com/LerianStudio/midaz-plugin-openfinance/internal/domain"
+	"github.com/LerianStudio/midaz-plugin-openfinance/internal/vault"
 )
 
 const (
@@ -19,17 +20,25 @@ type Banks struct {
 	Provider domain.OpenFinanceProvider
 	// Pluggy connects the banks. It is nil when Pluggy is not configured, and then its routes do not exist.
 	Pluggy pluggy.Repository
+	// OpenPluggy gives the client of the application of a company. Vault encrypts its secret, and can be nil.
+	OpenPluggy func(domain.PluggyCredential) pluggy.Repository
+	Vault      *vault.Vault
 }
 
 // NewBanks chooses the provider by the PROVIDER environment variable. Pluggy can also be configured beside another provider.
 func NewBanks(cfg *Config) (Banks, error) {
-	var banks Banks
+	key, err := cfg.credentialsVault()
+	if err != nil {
+		return Banks{}, err
+	}
+
+	banks := Banks{OpenPluggy: pluggy.NewClients(cfg.PluggyBaseURL).Open, Vault: key}
 
 	if cfg.PluggyEnabled() {
 		client := pluggy.NewPluggyClient(pluggy.Options{
 			BaseURL: cfg.PluggyBaseURL, ClientID: cfg.PluggyClientID, ClientSecret: cfg.PluggyClientSecret,
 		})
-		banks = Banks{Provider: client, Pluggy: client}
+		banks.Provider, banks.Pluggy = client, client
 	}
 
 	switch cfg.Provider {

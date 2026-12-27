@@ -13,7 +13,7 @@ import (
 
 // findEnded returns the ended connection of the same bank account, or nil. The provider gives new IDs to
 // an account connected again, so it is recognised by the bank, branch and number.
-func (uc *UseCase) findEnded(ctx context.Context, companyID, bankName string, account *domain.BankAccount) (*domain.BankConnection, error) {
+func (uc *UseCase) findEnded(ctx context.Context, bank application, companyID, bankName string, account *domain.BankAccount) (*domain.BankConnection, error) {
 	if account.Number == "" {
 		return nil, nil
 	}
@@ -24,7 +24,9 @@ func (uc *UseCase) findEnded(ctx context.Context, companyID, bankName string, ac
 	}
 
 	for i := range ended {
-		if ended[i].BankCompe != bankName {
+		// The two applications may not give the same name to a bank.
+		moved := bank.clientID != ended[i].PluggyClientID && domain.SameBank(ended[i].BankCompe, bankName)
+		if ended[i].BankCompe != bankName && !moved {
 			continue
 		}
 
@@ -47,7 +49,7 @@ func (uc *UseCase) findEnded(ctx context.Context, companyID, bankName string, ac
 
 // reopenConnection resumes an ended connection where it stopped: same Midaz account, no second opening balance,
 // and the lines ingested before are not ingested again under their new IDs.
-func (uc *UseCase) reopenConnection(ctx context.Context, conn *domain.BankConnection, item *pluggy.PluggyItem, account *domain.BankAccount) (*CreateConnectionResult, error) {
+func (uc *UseCase) reopenConnection(ctx context.Context, bank application, conn *domain.BankConnection, item *pluggy.PluggyItem, account *domain.BankAccount) (*CreateConnectionResult, error) {
 	var repeated []string
 
 	if account.ID != conn.BankAccountID {
@@ -67,7 +69,7 @@ func (uc *UseCase) reopenConnection(ctx context.Context, conn *domain.BankConnec
 		}
 
 		if first != nil {
-			page, err := uc.PluggyRepo.FetchTransactions(ctx, account.ID, *first, uc.Now(), 1, 0)
+			page, err := bank.FetchTransactions(ctx, account.ID, *first, uc.Now(), 1, 0)
 			if err != nil {
 				return nil, fmt.Errorf("failed to fetch the lines of Pluggy account %s: %w", account.ID, err)
 			}
@@ -88,6 +90,7 @@ func (uc *UseCase) reopenConnection(ctx context.Context, conn *domain.BankConnec
 
 	conn.BankAccountID = account.ID
 	conn.ConsentID = item.ID
+	conn.PluggyClientID = bank.clientID
 	conn.Status = connectionStatus(item.Status)
 
 	if err := uc.ConnectionRepo.Reopen(ctx, conn, repeated); err != nil {

@@ -18,6 +18,7 @@ type ConnectionOverview struct {
 	MotherAccountAlias    string
 	ReconciliationEnabled bool
 	ConsentID             string
+	PluggyClientID        string // see BankConnection
 	Status                string
 	CreatedAt             time.Time
 	LastSyncAt            *time.Time // nil when nothing was synced yet

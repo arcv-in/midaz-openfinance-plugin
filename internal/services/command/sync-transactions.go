@@ -61,7 +61,7 @@ func (uc *UseCase) SyncTransactions(ctx context.Context, input SyncTransactionsI
 
 	lines := &ingestion{uc: uc, conn: conn}
 
-	err = uc.eachTransaction(ctx, input.BankAccountID, input.FromDate, input.ToDate, func(tx domain.BankTransaction) {
+	err = uc.eachTransaction(ctx, conn, input.FromDate, input.ToDate, func(tx domain.BankTransaction) {
 		result.RecordsFetched++
 
 		outcome, err := lines.ingest(ctx, tx)
@@ -84,12 +84,17 @@ func (uc *UseCase) SyncTransactions(ctx context.Context, input SyncTransactionsI
 	return result, err
 }
 
-// eachTransaction reads every page of a period of the provider.
-func (uc *UseCase) eachTransaction(ctx context.Context, bankAccountID string, from, to time.Time, visit func(domain.BankTransaction)) error {
+// eachTransaction reads every page of a period of the provider of a connection.
+func (uc *UseCase) eachTransaction(ctx context.Context, conn *domain.BankConnection, from, to time.Time, visit func(domain.BankTransaction)) error {
+	provider, err := uc.providerOf(ctx, conn)
+	if err != nil {
+		return err
+	}
+
 	for current := 1; ; current++ {
-		page, err := uc.Provider.FetchTransactions(ctx, bankAccountID, from, to, current, pageSize)
+		page, err := provider.FetchTransactions(ctx, conn.BankAccountID, from, to, current, pageSize)
 		if err != nil {
-			return fmt.Errorf("provider error fetching page %d of %s: %w", current, bankAccountID, err)
+			return fmt.Errorf("provider error fetching page %d of %s: %w", current, conn.BankAccountID, err)
 		}
 
 		if page == nil || len(page.Transactions) == 0 {

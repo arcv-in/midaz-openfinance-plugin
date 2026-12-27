@@ -4,6 +4,7 @@ package endpoints
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/hmac"
 	"crypto/sha256"
 	"database/sql"
@@ -43,6 +44,9 @@ type outside struct {
 	mu       sync.Mutex
 	accounts map[string]map[string]any // Midaz accounts by id
 	items    map[string]string         // company by Pluggy item; the item's only bank account has the id "acc-"+item
+	apps     map[string]string         // secret by client ID of the Pluggy applications
+	owned    map[string]string         // client ID by Pluggy item, for the items that are not of "client"
+	numbers  map[string]string         // account number by Pluggy item, for the ones that are not the id of the item
 	lines    []map[string]any          // of every bank account
 	down     bool                      // Midaz answers 503
 
@@ -95,24 +99,45 @@ func (o *outside) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !isMidaz {
 		itemID := strings.TrimPrefix(r.URL.Path, "/items/")
 		company, known := o.items[itemID]
+		app := r.Header.Get("X-API-KEY")
+		sees := func(item string) bool { return app == cmp.Or(o.owned[item], "client") }
+		number := func(item string) string { return cmp.Or(o.numbers[item], item) }
+		connector := "Banco Teste"
+		if app != "client" { // what a person connected at Meu Pluggy
+			connector = "MeuPluggy"
+		}
 		switch {
 		case r.URL.Path == "/auth":
-			answer(200, map[string]any{"apiKey": "key"})
+			var sent struct{ ClientID, ClientSecret string }
+			_ = json.NewDecoder(r.Body).Decode(&sent)
+			if secret, exists := o.apps[sent.ClientID]; !exists || secret != sent.ClientSecret {
+				answer(401, map[string]any{"codeDescription": "CLIENT_KEYS_UNAUTHORIZED"})
+				return
+			}
+			answer(200, map[string]any{"apiKey": sent.ClientID})
+		case o.apps[app] == "":
+			answer(403, map[string]any{})
 		case r.URL.Path == "/connect_token":
-			answer(200, map[string]any{"accessToken": "token"})
+			answer(200, map[string]any{"accessToken": strings.Replace("token-"+app, "token-client", "token", 1)})
 		case r.URL.Path == "/accounts":
 			item := r.URL.Query().Get("itemId")
-			answer(200, map[string]any{"results": []any{map[string]any{"id": "acc-" + item, "name": "Conta", "number": item, "agency": "1", "type": "BANK", "currencyCode": "BRL", "balance": 1000}}})
+			if !sees(item) {
+				answer(404, map[string]any{})
+				return
+			}
+			answer(200, map[string]any{"results": []any{map[string]any{"id": "acc-" + item, "name": "Conta", "number": number(item), "bankData": map[string]any{"transferNumber": "341/1/" + number(item)}, "agency": "1", "type": "BANK", "currencyCode": "BRL", "balance": 1000}}})
 		case r.URL.Path == "/loans":
 			answer(200, map[string]any{"page": 1, "totalPages": 1, "results": []any{map[string]any{"id": "loan-" + r.URL.Query().Get("itemId"), "productName": "Giro", "kind": "LOAN", "contractAmount": 1000}}})
+		case r.URL.Path == "/v2/transactions" && !sees(strings.TrimPrefix(r.URL.Query().Get("accountId"), "acc-")):
+			answer(404, map[string]any{})
 		case r.URL.Path == "/v2/transactions":
 			answer(200, map[string]any{"results": o.lines})
-		case !known:
+		case !known || !sees(itemID):
 			answer(404, map[string]any{})
 		case r.Method == "DELETE":
 			answer(200, map[string]any{"count": 1})
 		default:
-			answer(200, map[string]any{"id": itemID, "status": "UPDATED", "clientUserId": company, "connector": map[string]any{"id": 1, "name": "Banco Teste"}})
+			answer(200, map[string]any{"id": itemID, "status": "UPDATED", "clientUserId": company, "connector": map[string]any{"id": 1, "name": connector}})
 		}
 		return
 	}
@@ -189,12 +214,14 @@ func newEnv(t *testing.T) *env {
 	t.Cleanup(func() { db.Close() })
 	require.NoError(t, postgres.NewMigrator(db, &libLog.NoneLogger{}).MigrateUp(t.Context()))
 
-	world := &outside{accounts: map[string]map[string]any{}, items: map[string]string{}, operations: map[string][]map[string]any{}}
+	world := &outside{accounts: map[string]map[string]any{}, items: map[string]string{}, apps: map[string]string{"client": "secret"}, owned: map[string]string{}, numbers: map[string]string{},
+		operations: map[string][]map[string]any{}}
 	server := httptest.NewServer(world)
 	t.Cleanup(server.Close)
 
 	cfg := &bootstrap.Config{
 		Provider: "pluggy", PluggyBaseURL: server.URL, PluggyClientID: "client", PluggyClientSecret: "secret", PluggyWebhookSecret: webhookSecret,
+		PluggyCredentialsKey: strings.Repeat("0a", 32),
 	}
 
 	// From here on, the same wiring as InitServers, without the background worker.
@@ -223,6 +250,7 @@ func (e *env) send(r request) (int, string) {
 	if r.company != "" {
 		req.Header.Set("Authorization", "Bearer "+gatewayToken)
 		req.Header.Set("X-Arcv-Company-Id", r.company)
+		req.Header.Set("X-Arcv-Role", "owner")
 		req.Header.Set("X-Arcv-Company-Document", e.cnpjs[r.company])
 	}
 	for name, value := range r.headers {

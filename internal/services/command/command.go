@@ -11,6 +11,7 @@ import (
 	"github.com/LerianStudio/midaz-plugin-openfinance/internal/adapters/postgres/transaction"
 	"github.com/LerianStudio/midaz-plugin-openfinance/internal/adapters/providers/pluggy"
 	"github.com/LerianStudio/midaz-plugin-openfinance/internal/domain"
+	"github.com/LerianStudio/midaz-plugin-openfinance/internal/services"
 )
 
 const (
@@ -39,6 +40,8 @@ type UseCase struct {
 	MidazRepo       midaz.Repository
 	// PluggyRepo is nil when Pluggy is not configured. Only the routes of Pluggy use it.
 	PluggyRepo pluggy.Repository
+	// Passport is the application of Pluggy of the companies that have their own, used in place of PluggyRepo and Provider.
+	Passport *services.Passport
 	// Provider is who brings the lines of the syncs.
 	Provider domain.OpenFinanceProvider
 	Options  Options

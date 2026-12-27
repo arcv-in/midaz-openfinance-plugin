@@ -43,7 +43,7 @@ func (uc *UseCase) SyncConnection(ctx context.Context, conn domain.BankConnectio
 
 	status := domain.SyncSuccess
 
-	err = uc.eachTransaction(ctx, conn.BankAccountID, from, now, func(tx domain.BankTransaction) {
+	err = uc.eachTransaction(ctx, &conn, from, now, func(tx domain.BankTransaction) {
 		outcome, err := lines.ingest(ctx, tx)
 		if err != nil {
 			logger.Errorf("Failed to ingest transaction %s: %v", tx.ID, err)

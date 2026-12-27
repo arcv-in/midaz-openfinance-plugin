@@ -44,7 +44,12 @@ func (uc *UseCase) GetConsents(ctx context.Context, companyID string) ([]Consent
 	byConsent := map[string]*domain.BankConsent{}
 
 	uc.forEachConsent(ctx, detailsTimeout, conns, func(ctx context.Context, c domain.ConnectionOverview) error {
-		consent, err := uc.details().GetConsent(ctx, c.ConsentID)
+		details, err := uc.detailsOf(ctx, c)
+		if err != nil {
+			return err
+		}
+
+		consent, err := details.GetConsent(ctx, c.ConsentID)
 		if err != nil {
 			return err
 		}

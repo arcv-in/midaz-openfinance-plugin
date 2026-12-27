@@ -436,7 +436,19 @@ The service stops when it cannot reach the database at startup or cannot listen 
 | `POST` | `/v1/connections/:connectionId/renew` | Token and item ID to open the Connect Widget in update mode, when the bank login expired. |
 | `POST` | `/v1/connections/:connectionId/refresh` | Reads the item status at Pluggy and stores it. |
 | `DELETE` | `/v1/connections/:connectionId` | Disconnects a bank account: status `CLOSED`, and the bank authorization is withdrawn when no other connected account uses it. The lines stay. Connecting the same account again resumes this connection, without repeating lines. |
+| `GET` | `/v1/pluggy/credential` | The Pluggy application of the company: `available` (whether the plugin can store one) and `credential` (`clientId` and `updatedAt`, or null). The secret is never answered. |
+| `PUT` | `/v1/pluggy/credential` | Stores or replaces it (`clientId`, `clientSecret`), after checking it at Pluggy. Only owners. |
+| `DELETE` | `/v1/pluggy/credential` | Removes it. Only owners. |
 | `POST` | `/webhooks/pluggy` | Ingestion endpoint receiving Pluggy event webhooks. |
+
+#### Pluggy application of a company (Meu Pluggy / Passport)
+A company with a credential of its own connects banks with it, and every other company with `PLUGGY_CLIENT_ID`.
+- The secret is stored with AES-256-GCM (`PLUGGY_CREDENTIALS_ENCRYPTION_KEY`) and only opens for its company.
+- Each connection remembers the application it was made with, the only one that can read it. Banks connected before the credential stay with the application of the plugin until they are disconnected and connected again, which resumes the same connection.
+- Removing the credential, or saving one with another client ID, disconnects the banks that used it (`CLOSED`).
+- Its banks are read by the sync worker (`SYNC_INTERVAL_MINUTES`). Webhooks of that application are not received: they are signed with a secret the plugin does not have.
+- A credential Pluggy stops accepting is an error (`409`). The plugin never falls back to its own application by itself.
+- Meu Pluggy does not say the bank of an item, so it comes from the COMPE code of the account.
 
 #### 1. Generate Connect Token
 > There is no external-accounts endpoint: every inflow/outflow is balanced against Midaz's single auto-created `@external/BRL` account, and the origin is identified by the transaction metadata (`origin`, `provider`).

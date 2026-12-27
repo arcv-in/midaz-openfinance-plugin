@@ -461,16 +461,16 @@ func TestOpeningBalance(t *testing.T) {
 		line("1", "147", now), line("2", "1850", now), line("3", "-420.9", now), line("4", "9999", from.AddDate(0, 0, -1)), pending(line("5", "-77", now)),
 	), nil)
 
-	at, opening, err := b.uc.openingBalance(ctx, updated, account)
+	at, opening, err := b.uc.openingBalance(ctx, application{Repository: b.bank}, updated, account)
 	require.NoError(t, err)
 	assert.Equal(t, "16856.45", opening.String())
 	assert.Equal(t, from, *at)
 
-	_, _, err = b.uc.openingBalance(ctx, &pluggy.PluggyItem{ID: "item", Status: pluggy.ItemStatusUpdating}, account)
+	_, _, err = b.uc.openingBalance(ctx, application{Repository: b.bank}, &pluggy.PluggyItem{ID: "item", Status: pluggy.ItemStatusUpdating}, account)
 	require.ErrorIs(t, err, domain.ErrConflict, "the lines may be incomplete while the bank is syncing")
 
 	for _, without := range []domain.BankAccount{{ID: "acc", Type: "BANK"}, {ID: "acc", Type: "CREDIT", Balance: account.Balance}} {
-		at, opening, err = b.uc.openingBalance(ctx, updated, &without)
+		at, opening, err = b.uc.openingBalance(ctx, application{Repository: b.bank}, updated, &without)
 		require.NoError(t, err)
 		assert.Nil(t, at)
 		assert.Nil(t, opening)

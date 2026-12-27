@@ -16,14 +16,19 @@ func (uc *UseCase) CreateConnectToken(ctx context.Context, companyID string, req
 	ctx, span := tracer.Start(ctx, "command.create_connect_token")
 	defer span.End()
 
+	bank, err := uc.applicationOf(ctx, companyID)
+	if err != nil {
+		return nil, err
+	}
+
 	if companyID != "" {
 		if request.ItemID != "" {
-			item, err := uc.PluggyRepo.GetItem(ctx, request.ItemID)
+			item, err := bank.GetItem(ctx, request.ItemID)
 			if err != nil {
 				return nil, err
 			}
 
-			if !item.BelongsTo(companyID) {
+			if !bank.owns(companyID, item) {
 				return nil, fmt.Errorf("%w: Pluggy item %s", domain.ErrNotFound, request.ItemID)
 			}
 		}
@@ -38,10 +43,11 @@ func (uc *UseCase) CreateConnectToken(ctx context.Context, companyID string, req
 		options.ClientUserID = companyID
 		options.WebhookURL = ""
 		// A second item for the same bank login would bring every line again under new IDs, and they
-		// would be posted twice.
-		options.AvoidDuplicates = true
+		// would be posted twice. Every bank of Meu Pluggy has the same login, so there the plugin itself refuses
+		// a bank account that is already connected.
+		options.AvoidDuplicates = bank.clientID == ""
 		request.Options = &options
 	}
 
-	return uc.PluggyRepo.CreateConnectToken(ctx, &request)
+	return bank.CreateConnectToken(ctx, &request)
 }

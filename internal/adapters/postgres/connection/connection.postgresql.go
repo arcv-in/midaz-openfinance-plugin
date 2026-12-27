@@ -18,7 +18,7 @@ import (
 const columns = `id, provider, bank_compe, bank_account_id, midaz_account_alias,
 	mother_account_id, mother_account_alias, reconciliation_enabled, reconciliation_receivables_account,
 	consent_id, access_token, refresh_token, token_expires_at, status, created_at, updated_at, company_id,
-	opening_at, opening_balance`
+	opening_at, opening_balance, pluggy_client_id`
 
 // Repository provides an interface for operations related to bank connections.
 //
@@ -43,7 +43,7 @@ type Repository interface {
 	// stored as consent, which may cover several accounts. A connection closed by the merchant stays closed: only Reopen
 	// brings it back.
 	UpdateStatus(ctx context.Context, id, status string) error
-	// Reopen stores the new bank account ID, consent, status and opening of an ended connection.
+	// Reopen stores the new bank account ID, consent, application, status and opening of an ended connection.
 	// repeated are the IDs the provider gave now to lines ingested before: they count as processed.
 	Reopen(ctx context.Context, conn *domain.BankConnection, repeated []string) error
 }
@@ -73,7 +73,7 @@ func (r *PostgreSQLRepository) Save(ctx context.Context, conn *domain.BankConnec
 	conn.UpdatedAt = now
 
 	_, err := r.db.ExecContext(ctx, `INSERT INTO bank_connections (`+columns+`)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
 		ON CONFLICT (id) DO UPDATE SET
 			access_token = EXCLUDED.access_token,
 			refresh_token = EXCLUDED.refresh_token,
@@ -86,6 +86,7 @@ func (r *PostgreSQLRepository) Save(ctx context.Context, conn *domain.BankConnec
 		conn.MotherAccountID, conn.MotherAccountAlias, conn.ReconciliationEnabled, conn.ReconciliationReceivablesAccount,
 		conn.ConsentID, conn.AccessToken, conn.RefreshToken, conn.TokenExpiresAt, conn.Status,
 		conn.CreatedAt, conn.UpdatedAt, pgutil.Optional(conn.CompanyID), conn.OpeningAt, conn.OpeningBalance,
+		pgutil.Optional(conn.PluggyClientID),
 	)
 	if err != nil {
 		return fmt.Errorf("repository: failed to save bank connection: %w", err)
@@ -160,7 +161,7 @@ func (r *PostgreSQLRepository) FindOverviews(ctx context.Context, companyID stri
 	return pgutil.List(ctx, r.db, "connection overviews", scanOverview, `
 		SELECT c.id, COALESCE(c.company_id::text, ''), c.provider, c.bank_compe, c.bank_account_id, c.midaz_account_alias,
 		       COALESCE(c.mother_account_alias, ''), c.reconciliation_enabled, COALESCE(c.consent_id, ''),
-		       c.status, c.created_at, COALESCE(cp.status, ''),
+		       COALESCE(c.pluggy_client_id, ''), c.status, c.created_at, COALESCE(cp.status, ''),
 		       GREATEST(
 		           CASE WHEN cp.status = 'SUCCESS' THEN cp.last_synced_at END,
 		           (SELECT MAX(t.synced_at) FROM processed_transactions t WHERE t.connection_id = c.id)
@@ -235,8 +236,9 @@ func (r *PostgreSQLRepository) Reopen(ctx context.Context, conn *domain.BankConn
 
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE bank_connections
-		SET bank_account_id = $2, consent_id = $3, status = $4, opening_at = $5, updated_at = $6
-		WHERE id = $1`, conn.ID, conn.BankAccountID, conn.ConsentID, conn.Status, conn.OpeningAt, conn.UpdatedAt); err != nil {
+		SET bank_account_id = $2, consent_id = $3, status = $4, opening_at = $5, updated_at = $6, pluggy_client_id = $7
+		WHERE id = $1`, conn.ID, conn.BankAccountID, conn.ConsentID, conn.Status, conn.OpeningAt, conn.UpdatedAt,
+		pgutil.Optional(conn.PluggyClientID)); err != nil {
 		return fmt.Errorf("repository: failed to reopen bank connection: %w", err)
 	}
 
@@ -249,19 +251,19 @@ func (r *PostgreSQLRepository) Reopen(ctx context.Context, conn *domain.BankConn
 
 func scan(row pgutil.Row) (domain.BankConnection, error) {
 	var (
-		conn                                      domain.BankConnection
-		motherID, motherAlias, receivables, owner sql.NullString
+		conn                                              domain.BankConnection
+		motherID, motherAlias, receivables, owner, client sql.NullString
 	)
 
 	err := row.Scan(
 		&conn.ID, &conn.Provider, &conn.BankCompe, &conn.BankAccountID, &conn.MidazAccountAlias,
 		&motherID, &motherAlias, &conn.ReconciliationEnabled, &receivables,
 		&conn.ConsentID, &conn.AccessToken, &conn.RefreshToken, &conn.TokenExpiresAt, &conn.Status,
-		&conn.CreatedAt, &conn.UpdatedAt, &owner, &conn.OpeningAt, &conn.OpeningBalance,
+		&conn.CreatedAt, &conn.UpdatedAt, &owner, &conn.OpeningAt, &conn.OpeningBalance, &client,
 	)
 
 	conn.MotherAccountID, conn.MotherAccountAlias = motherID.String, motherAlias.String
-	conn.ReconciliationReceivablesAccount, conn.CompanyID = receivables.String, owner.String
+	conn.ReconciliationReceivablesAccount, conn.CompanyID, conn.PluggyClientID = receivables.String, owner.String, client.String
 
 	return conn, err
 }
@@ -274,7 +276,8 @@ func scanOverview(row pgutil.Row) (domain.ConnectionOverview, error) {
 
 	err := row.Scan(
 		&c.ID, &c.CompanyID, &c.Provider, &c.BankName, &c.BankAccountID, &c.MidazAccountAlias,
-		&c.MotherAccountAlias, &c.ReconciliationEnabled, &c.ConsentID, &c.Status, &c.CreatedAt, &c.LastSyncStatus, &lastSync,
+		&c.MotherAccountAlias, &c.ReconciliationEnabled, &c.ConsentID, &c.PluggyClientID,
+		&c.Status, &c.CreatedAt, &c.LastSyncStatus, &lastSync,
 	)
 
 	if lastSync.Valid {
