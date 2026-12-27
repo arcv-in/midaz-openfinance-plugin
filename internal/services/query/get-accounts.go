@@ -46,7 +46,12 @@ func (uc *UseCase) GetAccounts(ctx context.Context, companyID string) ([]Account
 	byID := map[string]domain.BankAccount{}
 
 	uc.forEachConsent(ctx, detailsTimeout, conns, func(ctx context.Context, c domain.ConnectionOverview) error {
-		accounts, err := uc.details().ListAccounts(ctx, c.ConsentID)
+		details, err := uc.detailsOf(ctx, c)
+		if err != nil {
+			return err
+		}
+
+		accounts, err := details.ListAccounts(ctx, c.ConsentID)
 		if err != nil {
 			return err
 		}

@@ -29,15 +29,10 @@ func (uc *UseCase) GetLoans(ctx context.Context, companyID string) (loans []Loan
 
 	loans = []LoanView{}
 
-	provider, ok := uc.Provider.(domain.LoanProvider)
-	if !ok {
-		return loans, 0, nil
-	}
-
 	var mu sync.Mutex
 
 	uc.forEachConsent(ctx, loansTimeout, conns, func(ctx context.Context, c domain.ConnectionOverview) error {
-		found, err := provider.ListLoans(ctx, c.ConsentID)
+		found, err := uc.loansOf(ctx, c)
 
 		mu.Lock()
 		defer mu.Unlock()
@@ -57,4 +52,19 @@ func (uc *UseCase) GetLoans(ctx context.Context, companyID string) (loans []Loan
 	})
 
 	return loans, failed, nil
+}
+
+// loansOf returns nothing when the provider of the connection does not know about loans.
+func (uc *UseCase) loansOf(ctx context.Context, c domain.ConnectionOverview) ([]domain.BankLoan, error) {
+	details, err := uc.detailsOf(ctx, c)
+	if err != nil {
+		return nil, err
+	}
+
+	provider, ok := details.(domain.LoanProvider)
+	if !ok {
+		return nil, nil
+	}
+
+	return provider.ListLoans(ctx, c.ConsentID)
 }

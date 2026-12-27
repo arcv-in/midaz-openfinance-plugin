@@ -24,7 +24,7 @@ var (
 		ID: "conn", CompanyID: company, Provider: "pluggy", BankCompe: "Itaú", BankAccountID: "acc", MidazAccountAlias: "@bank",
 		MotherAccountID: "mother", MotherAccountAlias: "@mother", ReconciliationEnabled: true, ReconciliationReceivablesAccount: "@receivables",
 		ConsentID: "item", AccessToken: "token", RefreshToken: "refresh", TokenExpiresAt: created, Status: "ACTIVE",
-		CreatedAt: created, UpdatedAt: created, OpeningAt: &created, OpeningBalance: &opening,
+		CreatedAt: created, UpdatedAt: created, OpeningAt: &created, OpeningBalance: &opening, PluggyClientID: "client",
 	}
 )
 
@@ -42,13 +42,13 @@ func rows(values ...[]driver.Value) *sqlmock.Rows {
 	return sqlmock.NewRows([]string{
 		"id", "provider", "bank_compe", "bank_account_id", "midaz_account_alias", "mother_account_id", "mother_account_alias", "reconciliation_enabled",
 		"reconciliation_receivables_account", "consent_id", "access_token", "refresh_token", "token_expires_at", "status", "created_at", "updated_at",
-		"company_id", "opening_at", "opening_balance",
+		"company_id", "opening_at", "opening_balance", "pluggy_client_id",
 	}).AddRows(values...)
 }
 
 func stored() []driver.Value {
 	return []driver.Value{"conn", "pluggy", "Itaú", "acc", "@bank", "mother", "@mother", true, "@receivables", "item", "token", "refresh", created,
-		"ACTIVE", created, created, company, created, "18432.55"}
+		"ACTIVE", created, created, company, created, "18432.55", "client"}
 }
 
 // TestSave tests that the id and the dates are filled in, and that a connection of nobody has no company.
@@ -57,13 +57,13 @@ func TestSave(t *testing.T) {
 	conn := whole
 
 	mock.ExpectExec("INSERT INTO bank_connections").WithArgs("conn", "pluggy", "Itaú", "acc", "@bank", "mother", "@mother", true, "@receivables",
-		"item", "token", "refresh", created, "ACTIVE", created, sqlmock.AnyArg(), company, created, "18432.55").WillReturnResult(sqlmock.NewResult(0, 1))
+		"item", "token", "refresh", created, "ACTIVE", created, sqlmock.AnyArg(), company, created, "18432.55", "client").WillReturnResult(sqlmock.NewResult(0, 1))
 	require.NoError(t, repo.Save(context.Background(), &conn))
 	assert.True(t, conn.UpdatedAt.After(created))
 
 	conn = domain.BankConnection{}
 
-	mock.ExpectExec("INSERT").WithArgs(sqlmock.AnyArg(), "", "", "", "", "", "", false, "", "", "", "", time.Time{}, "", sqlmock.AnyArg(), sqlmock.AnyArg(), nil, nil, nil).
+	mock.ExpectExec("INSERT").WithArgs(sqlmock.AnyArg(), "", "", "", "", "", "", false, "", "", "", "", time.Time{}, "", sqlmock.AnyArg(), sqlmock.AnyArg(), nil, nil, nil, nil).
 		WillReturnError(errDown)
 	require.ErrorIs(t, repo.Save(context.Background(), &conn), errDown)
 	assert.NotEmpty(t, conn.ID)
@@ -80,13 +80,14 @@ func TestFind(t *testing.T) {
 	assert.Equal(t, &whole, conn)
 
 	old := stored()
-	old[5], old[6], old[8], old[16], old[17], old[18] = nil, nil, nil, nil, nil, nil
+	old[5], old[6], old[8], old[16], old[17], old[18], old[19] = nil, nil, nil, nil, nil, nil, nil
 
 	mock.ExpectQuery(`WHERE bank_account_id = \$1 OR id = \$1`).WithArgs("acc").WillReturnRows(rows(old))
 
 	conn, err = repo.FindByAccount(context.Background(), "acc")
 	require.NoError(t, err)
 	assert.Empty(t, conn.CompanyID)
+	assert.Empty(t, conn.PluggyClientID)
 	assert.Nil(t, conn.OpeningBalance)
 
 	mock.ExpectQuery("SELECT").WillReturnRows(rows())
@@ -120,17 +121,17 @@ func TestFindLists(t *testing.T) {
 // TestFindOverviews tests that a connection that never synced has no date.
 func TestFindOverviews(t *testing.T) {
 	repo, mock := repository(t)
-	columns := []string{"id", "company", "provider", "bank", "account", "alias", "mother", "reconciliation", "consent", "status", "created", "sync", "last"}
+	columns := []string{"id", "company", "provider", "bank", "account", "alias", "mother", "reconciliation", "consent", "client", "status", "created", "sync", "last"}
 
 	mock.ExpectQuery("FROM bank_connections").WithArgs(company).WillReturnRows(sqlmock.NewRows(columns).
-		AddRow("a", company, "pluggy", "Itaú", "acc", "@bank", "@mother", true, "item", "ACTIVE", created, "SUCCESS", created).
-		AddRow("b", "", "pluggy", "Itaú", "acc2", "@bank2", "", false, "", "CLOSED", created, "", nil))
+		AddRow("a", company, "pluggy", "Itaú", "acc", "@bank", "@mother", true, "item", "client", "ACTIVE", created, "SUCCESS", created).
+		AddRow("b", "", "pluggy", "Itaú", "acc2", "@bank2", "", false, "", "", "CLOSED", created, "", nil))
 
 	overviews, err := repo.FindOverviews(context.Background(), company)
 	require.NoError(t, err)
 	assert.Equal(t, []domain.ConnectionOverview{
 		{ID: "a", CompanyID: company, Provider: "pluggy", BankName: "Itaú", BankAccountID: "acc", MidazAccountAlias: "@bank", MotherAccountAlias: "@mother",
-			ReconciliationEnabled: true, ConsentID: "item", Status: "ACTIVE", CreatedAt: created, LastSyncStatus: "SUCCESS", LastSyncAt: &created},
+			ReconciliationEnabled: true, ConsentID: "item", PluggyClientID: "client", Status: "ACTIVE", CreatedAt: created, LastSyncStatus: "SUCCESS", LastSyncAt: &created},
 		{ID: "b", Provider: "pluggy", BankName: "Itaú", BankAccountID: "acc2", MidazAccountAlias: "@bank2", Status: "CLOSED", CreatedAt: created},
 	}, overviews)
 }
@@ -171,7 +172,7 @@ func TestReopen(t *testing.T) {
 
 	mock.ExpectBegin()
 	mock.ExpectExec("INSERT INTO repeated_bank_lines").WithArgs(`{"x","y"}`, "conn").WillReturnResult(sqlmock.NewResult(0, 2))
-	mock.ExpectExec("UPDATE bank_connections").WithArgs("conn", "acc", "item", "ACTIVE", created, sqlmock.AnyArg()).WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec("UPDATE bank_connections").WithArgs("conn", "acc", "item", "ACTIVE", created, sqlmock.AnyArg(), "client").WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
 	require.NoError(t, reopen())
 

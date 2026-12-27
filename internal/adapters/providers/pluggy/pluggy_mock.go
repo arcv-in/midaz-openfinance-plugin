@@ -42,6 +42,20 @@ func (m *MockRepository) EXPECT() *MockRepositoryMockRecorder {
 	return m.recorder
 }
 
+// Authenticate mocks base method.
+func (m *MockRepository) Authenticate(ctx context.Context) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Authenticate", ctx)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// Authenticate indicates an expected call of Authenticate.
+func (mr *MockRepositoryMockRecorder) Authenticate(ctx any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Authenticate", reflect.TypeOf((*MockRepository)(nil).Authenticate), ctx)
+}
+
 // CreateConnectToken mocks base method.
 func (m *MockRepository) CreateConnectToken(ctx context.Context, request *ConnectTokenRequest) (*ConnectTokenResponse, error) {
 	m.ctrl.T.Helper()

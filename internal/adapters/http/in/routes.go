@@ -10,10 +10,11 @@ import (
 
 const appName = "midaz-plugin-openfinance"
 
-// Handlers answer the routes. Connections and Webhooks are nil when Pluggy is not configured, and their routes do not exist.
+// Handlers answer the routes. Connections, Credentials and Webhooks are nil when Pluggy is not configured, and their routes do not exist.
 type Handlers struct {
 	Accounts     *AccountHandler
 	Connections  *ConnectionHandler
+	Credentials  *CredentialHandler
 	Transactions *TransactionHandler
 	Syncs        *SyncHandler
 	Webhooks     *WebhookHandler
@@ -81,6 +82,13 @@ func NewRouter(logger libLog.Logger, telemetry *libOpentelemetry.Telemetry, toke
 		v1.Post("/connections/:connectionId/renew", h.Connections.RenewConnection)
 		v1.Post("/connections/:connectionId/refresh", h.Connections.RefreshConnection)
 		v1.Delete("/connections/:connectionId", h.Connections.Disconnect)
+	}
+
+	// The Pluggy application of the company, used in place of the one of the plugin.
+	if h.Credentials != nil {
+		v1.Get("/pluggy/credential", companyOnly, h.Credentials.GetCredential)
+		v1.Put("/pluggy/credential", companyOnly, ownerOnly, h.Credentials.SaveCredential)
+		v1.Delete("/pluggy/credential", companyOnly, ownerOnly, h.Credentials.DeleteCredential)
 	}
 
 	return f

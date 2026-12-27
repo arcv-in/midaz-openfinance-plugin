@@ -114,14 +114,14 @@ func TestFindEnded(t *testing.T) {
 	b.ledger.EXPECT().GetAccountByAlias(whatever, "@sub").Return(nil, domain.ErrAccountNotFound)
 	b.ledger.EXPECT().GetAccountByAlias(whatever, "@sub").Return(subAccount("99887-1"), nil)
 
-	ended, err := b.uc.findEnded(ctx, companyA, "Sicredi", account)
+	ended, err := b.uc.findEnded(ctx, application{Repository: b.bank}, companyA, "Sicredi", account)
 	require.NoError(t, err)
 	assert.Nil(t, ended)
 
 	b.connections.EXPECT().FindOver(whatever, companyA).Return([]domain.BankConnection{closed()}, nil)
 	b.ledger.EXPECT().GetAccountByAlias(whatever, "@sub").Return(nil, errDown)
 
-	_, err = b.uc.findEnded(ctx, companyA, "Sicredi", account)
+	_, err = b.uc.findEnded(ctx, application{Repository: b.bank}, companyA, "Sicredi", account)
 	require.ErrorIs(t, err, errDown)
 }
 

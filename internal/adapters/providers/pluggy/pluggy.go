@@ -68,6 +68,21 @@ func (i *PluggyItem) BelongsTo(companyID string) bool {
 	return companyID == "" || i.ClientUserID == companyID
 }
 
+// connectorMeuPluggy brings to an application the banks a person connected at Meu Pluggy, whatever they are.
+const connectorMeuPluggy = "MeuPluggy"
+
+// Institution returns the bank of an account of the item, or empty.
+func (i *PluggyItem) Institution(account *domain.BankAccount) string {
+	named := ""
+	if i.Connector != nil {
+		named = i.Connector.Name
+	}
+	if named == connectorMeuPluggy {
+		return firstFilled(domain.BankNameByCompe(account.CompeCode), account.BrandName, named)
+	}
+	return firstFilled(named, account.BrandName)
+}
+
 // Connector identifies the financial institution behind an item.
 type Connector struct {
 	ID   int    `json:"id"`
@@ -86,6 +101,8 @@ type ItemError struct {
 type Repository interface {
 	// GetName returns "pluggy", the name kept in the connections.
 	GetName() string
+	// Authenticate returns domain.ErrPluggyCredential when Pluggy does not accept the credential.
+	Authenticate(ctx context.Context) error
 	// CreateConnectToken generates an accessToken for the client-side Pluggy Connect Widget.
 	CreateConnectToken(ctx context.Context, request *ConnectTokenRequest) (*ConnectTokenResponse, error)
 	// GetItem returns the item or domain.ErrItemNotFound.
@@ -167,6 +184,9 @@ func (c *PluggyClient) Authenticate(ctx context.Context) error {
 
 	if resp.StatusCode != http.StatusOK {
 		respBytes, _ := io.ReadAll(resp.Body)
+		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusBadRequest {
+			return fmt.Errorf("%w: status %d, body: %s", domain.ErrPluggyCredential, resp.StatusCode, string(respBytes))
+		}
 		return fmt.Errorf("pluggy auth failed: status %d, body: %s", resp.StatusCode, string(respBytes))
 	}
 
@@ -344,6 +364,9 @@ func (c *PluggyClient) ListAccounts(ctx context.Context, connectionID string) ([
 			BankData struct {
 				Name string `json:"name"`
 			} `json:"connector"`
+			Details struct {
+				TransferNumber string `json:"transferNumber"` // compe/branch/account
+			} `json:"bankData"`
 		} `json:"results"`
 	}
 
@@ -353,9 +376,11 @@ func (c *PluggyClient) ListAccounts(ctx context.Context, connectionID string) ([
 
 	accounts := make([]domain.BankAccount, 0, len(pluggyAccounts.Results))
 	for _, acc := range pluggyAccounts.Results {
+		compe, _, _ := strings.Cut(acc.Details.TransferNumber, "/")
 		accounts = append(accounts, domain.BankAccount{
 			ID:         acc.ID,
 			BrandName:  acc.BankData.Name,
+			CompeCode:  compe,
 			BranchCode: acc.Agency,
 			Number:     acc.Number,
 			Type:       acc.Type,

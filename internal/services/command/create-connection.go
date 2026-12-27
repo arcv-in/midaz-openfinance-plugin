@@ -70,7 +70,12 @@ func (uc *UseCase) CreateConnection(ctx context.Context, input CreateConnectionI
 		return nil, err
 	}
 
-	item, account, err := uc.findBankAccount(ctx, input)
+	bank, err := uc.applicationOf(ctx, input.CompanyID)
+	if err != nil {
+		return nil, err
+	}
+
+	item, account, err := uc.findBankAccount(ctx, bank, input)
 	if err != nil {
 		return nil, err
 	}
@@ -86,25 +91,33 @@ func (uc *UseCase) CreateConnection(ctx context.Context, input CreateConnectionI
 		bankName = item.Connector.Name
 	}
 
+	if bank.clientID != "" {
+		bankName = item.Institution(account)
+	}
+
 	if strings.TrimSpace(bankName) == "" {
 		return nil, fmt.Errorf("Pluggy item %s has no institution name; cannot name the subaccount", input.ItemID)
 	}
 
+	if err := uc.refuseSameAccount(ctx, bank, input.CompanyID, bankName, account); err != nil {
+		return nil, err
+	}
+
 	if previous == nil {
-		if previous, err = uc.findEnded(ctx, input.CompanyID, bankName, account); err != nil {
+		if previous, err = uc.findEnded(ctx, bank, input.CompanyID, bankName, account); err != nil {
 			return nil, err
 		}
 	}
 
 	if previous != nil {
-		return uc.reopenConnection(ctx, previous, item, account)
+		return uc.reopenConnection(ctx, bank, previous, item, account)
 	}
 
 	if err := uc.checkReceivablesAccount(ctx, input); err != nil {
 		return nil, err
 	}
 
-	openingAt, openingBalance, err := uc.openingBalance(ctx, item, account)
+	openingAt, openingBalance, err := uc.openingBalance(ctx, bank, item, account)
 	if err != nil {
 		return nil, err
 	}
@@ -140,6 +153,7 @@ func (uc *UseCase) CreateConnection(ctx context.Context, input CreateConnectionI
 		ReconciliationEnabled:            input.ReconciliationEnabled,
 		ReconciliationReceivablesAccount: domain.NormalizeAccountAlias(input.ReconciliationReceivablesAccount),
 		ConsentID:                        input.ItemID,
+		PluggyClientID:                   bank.clientID,
 		Status:                           connectionStatus(item.Status),
 		CreatedAt:                        now,
 		UpdatedAt:                        now,
@@ -273,17 +287,17 @@ func (in *NewMotherAccountInput) normalize(companyID, companyDocument string) er
 }
 
 // findBankAccount verifies the item and the exact account in Pluggy. There is no fallback to another account.
-func (uc *UseCase) findBankAccount(ctx context.Context, input CreateConnectionInput) (*pluggy.PluggyItem, *domain.BankAccount, error) {
-	item, err := uc.PluggyRepo.GetItem(ctx, input.ItemID)
+func (uc *UseCase) findBankAccount(ctx context.Context, bank application, input CreateConnectionInput) (*pluggy.PluggyItem, *domain.BankAccount, error) {
+	item, err := bank.GetItem(ctx, input.ItemID)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to retrieve item %s from Pluggy: %w", input.ItemID, err)
 	}
 
-	if !item.BelongsTo(input.CompanyID) {
+	if !bank.owns(input.CompanyID, item) {
 		return nil, nil, fmt.Errorf("%w: Pluggy item %s", domain.ErrNotFound, input.ItemID)
 	}
 
-	accounts, err := uc.PluggyRepo.ListAccounts(ctx, input.ItemID)
+	accounts, err := bank.ListAccounts(ctx, input.ItemID)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to list accounts for Pluggy item %s: %w", input.ItemID, err)
 	}
@@ -321,6 +335,37 @@ func (uc *UseCase) refuseConnected(ctx context.Context, input CreateConnectionIn
 	return existing, nil
 }
 
+// refuseSameAccount refuses, for a company with its own application, an account that is already connected under other IDs,
+// such as through the application of the plugin: its lines would be posted twice. In the application of the plugin, Pluggy
+// refuses the second login by itself, see CreateConnectToken.
+func (uc *UseCase) refuseSameAccount(ctx context.Context, bank application, companyID, bankName string, account *domain.BankAccount) error {
+	if bank.clientID == "" || account.Number == "" {
+		return nil
+	}
+
+	connected, err := uc.ConnectionRepo.FindOverviews(ctx, companyID)
+	if err != nil {
+		return fmt.Errorf("failed to list the connections of company %s: %w", companyID, err)
+	}
+
+	for _, c := range connected {
+		if domain.ConnectionIsOver(c.Status) || !domain.SameBank(c.BankName, bankName) {
+			continue
+		}
+
+		subAccount, err := uc.findByAlias(ctx, c.MidazAccountAlias)
+		if err != nil {
+			return err
+		}
+
+		if subAccount != nil && sameBankAccount(subAccount, account) {
+			return fmt.Errorf("%w: bank account is already connected as %s", domain.ErrConflict, c.MidazAccountAlias)
+		}
+	}
+
+	return nil
+}
+
 // checkReceivablesAccount refuses pairing the connection with another company's receivables.
 func (uc *UseCase) checkReceivablesAccount(ctx context.Context, input CreateConnectionInput) error {
 	alias := domain.NormalizeAccountAlias(input.ReconciliationReceivablesAccount)
@@ -342,7 +387,7 @@ func (uc *UseCase) checkReceivablesAccount(ctx context.Context, input CreateConn
 
 // openingBalance returns the start of the imported period and the balance the account had then: the
 // current balance without the lines booked since. Returns nil when the bank does not inform a balance.
-func (uc *UseCase) openingBalance(ctx context.Context, item *pluggy.PluggyItem, account *domain.BankAccount) (*time.Time, *decimal.Decimal, error) {
+func (uc *UseCase) openingBalance(ctx context.Context, bank application, item *pluggy.PluggyItem, account *domain.BankAccount) (*time.Time, *decimal.Decimal, error) {
 	if account.Balance == nil || account.Type == accountTypeCredit {
 		return nil, nil, nil
 	}
@@ -355,7 +400,7 @@ func (uc *UseCase) openingBalance(ctx context.Context, item *pluggy.PluggyItem, 
 	now := uc.Now()
 	from := now.AddDate(0, -importMonths, 0).Truncate(24 * time.Hour)
 
-	page, err := uc.PluggyRepo.FetchTransactions(ctx, account.ID, from, now, 1, 0)
+	page, err := bank.FetchTransactions(ctx, account.ID, from, now, 1, 0)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to fetch the lines of Pluggy account %s: %w", account.ID, err)
 	}

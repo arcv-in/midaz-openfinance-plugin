@@ -41,6 +41,8 @@ var (
 var (
 	// ErrItemNotFound is returned when Pluggy does not know the item.
 	ErrItemNotFound = errors.New("pluggy: item not found")
+	// ErrPluggyCredential is returned when Pluggy does not accept a client ID and secret.
+	ErrPluggyCredential = errors.New("pluggy: credential refused")
 	// ErrUntrustedLink is returned when a transactions link does not lead to the Pluggy API.
 	ErrUntrustedLink = errors.New("pluggy: refusing transactions link")
 	// ErrLedgerUnavailable is returned when Midaz did not give the statement.

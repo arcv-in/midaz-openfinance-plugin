@@ -2,10 +2,12 @@ package command
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	libCommons "github.com/LerianStudio/lib-commons/v2/commons"
 	"github.com/LerianStudio/midaz-plugin-openfinance/internal/domain"
+	"github.com/LerianStudio/midaz-plugin-openfinance/internal/services"
 )
 
 // findOwnConnection returns a stored connection. The one of another company does not exist for the caller.
@@ -46,7 +48,7 @@ func (uc *UseCase) Disconnect(ctx context.Context, companyID, connectionID strin
 		}
 
 		if !shared {
-			if err := uc.PluggyRepo.DeleteItem(ctx, conn.ConsentID); err != nil {
+			if err := uc.deleteItem(ctx, conn); err != nil {
 				return err
 			}
 		}
@@ -57,4 +59,21 @@ func (uc *UseCase) Disconnect(ctx context.Context, companyID, connectionID strin
 	}
 
 	return nil
+}
+
+// deleteItem withdraws the bank authorization. Without a credential that works there is no way to, and the merchant still
+// has to be able to disconnect.
+func (uc *UseCase) deleteItem(ctx context.Context, conn *domain.BankConnection) error {
+	bank, err := uc.pluggyOf(ctx, conn)
+	if errors.Is(err, services.ErrCredentialGone) || errors.Is(err, services.ErrCredentialRefused) {
+		libCommons.NewLoggerFromContext(ctx).Warnf("Pluggy item of connection %s was not deleted: %v", conn.ID, err)
+
+		return nil
+	}
+
+	if err != nil {
+		return err
+	}
+
+	return bank.DeleteItem(ctx, conn.ConsentID)
 }

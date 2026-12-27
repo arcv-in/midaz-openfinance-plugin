@@ -20,6 +20,7 @@ type BankConnection struct {
 	ReconciliationEnabled            bool      `json:"reconciliationEnabled"`
 	ReconciliationReceivablesAccount string    `json:"reconciliationReceivablesAccount,omitempty"`
 	ConsentID                        string    `json:"consentId"`
+	PluggyClientID                   string    `json:"-"` // Application of the company it was connected with, empty for the one of the plugin
 	AccessToken                      string    `json:"accessToken"`
 	RefreshToken                     string    `json:"refreshToken"`
 	TokenExpiresAt                   time.Time `json:"tokenExpiresAt"`
